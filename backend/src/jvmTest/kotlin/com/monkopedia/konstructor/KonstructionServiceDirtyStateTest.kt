@@ -15,7 +15,6 @@
  */
 package com.monkopedia.konstructor
 
-import com.monkopedia.hauler.CallSign
 import com.monkopedia.konstructor.common.DirtyState.CLEAN
 import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
@@ -29,8 +28,6 @@ import com.monkopedia.konstructor.common.TaskStatus
 import com.monkopedia.konstructor.logging.WarehouseWrapper
 import com.monkopedia.konstructor.testutil.FakeKonstructionListener
 import com.monkopedia.konstructor.testutil.TestEnvironment
-import io.ktor.utils.io.ByteReadChannel
-import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -38,7 +35,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -281,95 +277,4 @@ class KonstructionServiceDirtyStateTest {
             controllers[workspaceId to id] = controller
         }
     }
-}
-
-/**
- * A [KonstructionController] whose `render` reports what [ExecuteTask] would report, without
- * kotlinc or a script subprocess. `compile` just reports [compileStatus].
- *
- * Targets named in [failing] error out; the rest build. Matching the real pipeline, the STL of
- * every attempted target is deleted up front and only written back for the ones that built,
- * and the render's [TaskResult] carries the built targets in `taskArguments` with FAILURE as
- * soon as one target fails.
- */
-private class FakeController(
-    config: Config,
-    private val allTargets: List<String>,
-    private val attemptedTargets: List<String>,
-    override var info: KonstructionInfo
-) : KonstructionController {
-    override val callSign: CallSign = CallSign("test.fake")
-    override val paths: PathController.Paths = PathController(config)["ws1", "k1"]
-    override val scriptLock: Mutex = Mutex()
-
-    /** Targets that error out at execute time. Mutable so a test can un-break one. */
-    val failing: MutableSet<String> = mutableSetOf()
-
-    /** How many times `render` was entered — a render that never ran proves nothing. */
-    var renderCalls: Int = 0
-        private set
-
-    private var renderResult: TaskResult? = null
-
-    /** What the next `compile` reports. */
-    var compileStatus: TaskStatus = TaskStatus.SUCCESS
-
-    /** How many times `compile` was entered. */
-    var compileCalls: Int = 0
-        private set
-
-    private var compileResult: TaskResult? = null
-
-    /** Put the konstruction and its targets where an edit leaves them, so `compile()` runs. */
-    fun needsCompile() {
-        info = info.copy(
-            dirtyState = NEEDS_COMPILE,
-            targets = info.targets.map { it.copy(state = NEEDS_COMPILE) }
-        )
-    }
-
-    override suspend fun render(targets: List<String>): RenderedTargets {
-        renderCalls++
-        paths.renderOutput.mkdirs()
-        val built = attemptedTargets.filter { it !in failing }
-        for (target in attemptedTargets) {
-            val file = File(paths.renderOutput, "$target.stl")
-            file.delete()
-            if (target in built) {
-                file.writeText("solid $target\nendsolid $target\n")
-            }
-        }
-        renderResult = TaskResult(
-            taskArguments = built,
-            status = if (built.size == attemptedTargets.size) {
-                TaskStatus.SUCCESS
-            } else {
-                TaskStatus.FAILURE
-            }
-        )
-        return RenderedTargets(allTargets, attemptedTargets)
-    }
-
-    override suspend fun hasRenderResult(): Boolean = renderResult != null
-
-    override suspend fun lastRenderResult(): TaskResult = renderResult ?: error("no render")
-
-    override suspend fun renderFile(target: String): File? =
-        File(paths.renderOutput, "$target.stl").takeIf { it.exists() }
-
-    override suspend fun read(): String = unsupported("read")
-
-    override suspend fun write(content: String) = unsupported("write")
-
-    override suspend fun write(content: ByteReadChannel) = unsupported("write")
-
-    override suspend fun compile() {
-        compileCalls++
-        compileResult = TaskResult(status = compileStatus)
-    }
-
-    override suspend fun lastCompileResult(): TaskResult = compileResult ?: error("no compile")
-
-    private fun unsupported(name: String): Nothing =
-        throw UnsupportedOperationException("$name is not part of the paths under test")
 }

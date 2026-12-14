@@ -172,4 +172,21 @@ class LibUpgradeInvalidationTest {
 
         assertEquals(listOf(CLEAN, CLEAN), info.states(), "nothing was built. Info: $info")
     }
+
+    /** A stamp that can't be read says nothing about the build, so it is rebuilt. */
+    @Test
+    fun anUnreadableStampIsRebuilt() {
+        for (stamp in listOf("", "not json {")) {
+            builtKonstruction()
+            File(dir, "lib.id").writeText(stamp)
+
+            val info = restart().info
+
+            assertEquals(
+                listOf(NEEDS_COMPILE, NEEDS_COMPILE),
+                info.states(),
+                "lib.id '$stamp'. Info: $info"
+            )
+        }
+    }
 }

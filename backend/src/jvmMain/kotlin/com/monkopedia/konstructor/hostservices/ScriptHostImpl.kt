@@ -18,6 +18,7 @@ package com.monkopedia.konstructor.hostservices
 import com.monkopedia.hauler.hauler
 import com.monkopedia.hauler.warn
 import com.monkopedia.konstructor.Config
+import com.monkopedia.konstructor.KonstructionController
 import com.monkopedia.konstructor.KonstructorManager
 import com.monkopedia.konstructor.WorkspaceImpl
 import com.monkopedia.konstructor.common.DirtyState.CLEAN
@@ -98,12 +99,7 @@ class ScriptHostImpl(
         val target = findTarget(csgsName)?.takeIf { it.type == CSGS }
             ?: error("$csgsName does not reference a target")
         val controller = KonstructorManager(config).controllerFor(target)
-        if (controller.info.dirtyState != CLEAN) {
-            controller.compile()
-            if (controller.lastCompileResult().status != SUCCESS) {
-                error("$csgsName does not compile successfully")
-            }
-        }
+        compileImport(controller, csgsName)
 
         return scriptManager.getScript(controller.paths, controller.info.konstruction.name)
     }
@@ -118,5 +114,14 @@ class ScriptHostImpl(
             return null
         }
         return target
+    }
+}
+
+internal suspend fun compileImport(controller: KonstructionController, name: String) {
+    if (controller.info.dirtyState != CLEAN) {
+        controller.compile()
+        if (controller.lastCompileResult().status != SUCCESS) {
+            error("$name does not compile successfully")
+        }
     }
 }
