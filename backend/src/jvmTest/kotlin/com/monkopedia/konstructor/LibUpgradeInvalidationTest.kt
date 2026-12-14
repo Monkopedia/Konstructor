@@ -96,7 +96,8 @@ class LibUpgradeInvalidationTest {
     }
 
     /** A backend (re)start: a controller with nothing in memory. */
-    private fun restart() = KonstructionControllerImpl(env.config, "ws1", "k1", Dispatchers.Unconfined)
+    private fun restart() =
+        KonstructionControllerImpl(env.config, "ws1", "k1", Dispatchers.Unconfined)
 
     private fun KonstructionInfo.states(): List<DirtyState> = listOf(dirtyState) + targets.map {
         it.state
@@ -151,7 +152,11 @@ class LibUpgradeInvalidationTest {
 
         val info = restart().info
 
-        assertEquals(listOf(NEEDS_COMPILE, NEEDS_COMPILE), info.states(), "unknown lib. Info: $info")
+        assertEquals(
+            listOf(NEEDS_COMPILE, NEEDS_COMPILE),
+            info.states(),
+            "unknown lib. Info: $info"
+        )
     }
 
     /**

@@ -15,16 +15,23 @@
  */
 package com.monkopedia.konstructor.integration
 
+import com.monkopedia.konstructor.KonstructionControllerImpl
 import com.monkopedia.konstructor.KonstructionControllerImpl.Companion.copyContentToScript
 import com.monkopedia.konstructor.PathController
+import com.monkopedia.konstructor.common.DirtyState.CLEAN
+import com.monkopedia.konstructor.common.Konstruction
+import com.monkopedia.konstructor.common.KonstructionInfo
 import com.monkopedia.konstructor.common.TaskStatus.FAILURE
 import com.monkopedia.konstructor.common.TaskStatus.SUCCESS
 import com.monkopedia.konstructor.tasks.CompileTask
 import com.monkopedia.konstructor.testutil.TestEnvironment
 import com.monkopedia.konstructor.testutil.TestFixtures.SIMPLE_CUBE_SCRIPT
 import com.monkopedia.konstructor.testutil.TestFixtures.SYNTAX_ERROR_SCRIPT
+import com.monkopedia.konstructor.writeInfo
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assume.assumeTrue
@@ -81,5 +88,27 @@ class CompileAndExecuteIntegrationTest {
             result.messages.any { it.line != null },
             "Expected at least one message with line info, got: ${result.messages}"
         )
+    }
+
+    /**
+     * #176: `compile()` records the lib it built against. A restart on that same lib must then
+     * trust the build; were the record missing, every start would send it back to compile.
+     */
+    @Test
+    fun testCompileRecordsTheLibItBuiltAgainst() = runBlocking {
+        val config = env!!.config
+        val dir = File(config.dataDir, "ws1/k1").apply { mkdirs() }
+        writeInfo(
+            File(dir, "info.json"),
+            config.json,
+            KonstructionInfo(Konstruction(name = "cube", workspaceId = "ws1", id = "k1"), CLEAN)
+        )
+        val controller = KonstructionControllerImpl(config, "ws1", "k1", Dispatchers.Unconfined)
+        controller.write(SIMPLE_CUBE_SCRIPT)
+        controller.compile()
+        assertEquals(SUCCESS, controller.lastCompileResult().status)
+
+        val restarted = KonstructionControllerImpl(config, "ws1", "k1", Dispatchers.Unconfined)
+        assertEquals(CLEAN, restarted.info.dirtyState, "same lib, so the build stands")
     }
 }
