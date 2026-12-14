@@ -218,6 +218,13 @@ class KonstructionServiceImpl(
                 broadcast {
                     onInfoChanged(newInfo, changedTargets)
                 }
+            } else if (info.dirtyState == NEEDS_EXEC) {
+                // Compiled but never rendered: what `findScript` leaves an import after a lib
+                // upgrade (#176). The frontend's load sends this compile request and builds only
+                // on an info change reading NEEDS_EXEC, so restate it or the viewer stays blank.
+                broadcast {
+                    onInfoChanged(info, emptyList(), dirtyChanged = false)
+                }
             }
             konstructionController.lastCompileResult().also { result ->
                 broadcast {
