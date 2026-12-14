@@ -25,6 +25,7 @@ import com.monkopedia.konstructor.common.KonstructionInfo
 import com.monkopedia.konstructor.common.KonstructionTarget
 import com.monkopedia.konstructor.common.TaskResult
 import com.monkopedia.konstructor.common.TaskStatus
+import com.monkopedia.konstructor.hostservices.compileImport
 import com.monkopedia.konstructor.logging.WarehouseWrapper
 import com.monkopedia.konstructor.testutil.FakeKonstructionListener
 import com.monkopedia.konstructor.testutil.TestEnvironment
@@ -241,6 +242,30 @@ class KonstructionServiceDirtyStateTest {
         assertEquals(TaskStatus.FAILURE, again.status, "the stored failure is re-delivered")
         assertEquals(COMPILE_FAILED, service.getInfo(Unit).dirtyState)
         assertEquals(1, listener.infoChanges.size, "no info change for the second request")
+    }
+
+    /**
+     * #176: an import `findScript` compiled is left NEEDS_EXEC. Opening it sends the load-time
+     * `requestCompile`, and the frontend builds only on `onInfoChanged(NEEDS_EXEC)`, so the
+     * compile request has to say so, or the viewer stays blank. It must not recompile.
+     */
+    @Test
+    fun compileOnAKonstructionAwaitingARenderAsksForTheBuild() = runBlocking {
+        controller.needsCompile()
+        compileImport(controller, "test")
+        val listener = FakeKonstructionListener()
+        service.register(listener)
+
+        service.compile(Unit)
+
+        awaitUntil { listener.taskCompletes.size == 1 }
+        runCatching { awaitUntil { listener.infoChanges.isNotEmpty() } }
+        assertEquals(1, controller.compileCalls, "the classes are current; no recompile")
+        assertEquals(
+            listOf(NEEDS_EXEC),
+            listener.infoChanges.map { it.dirtyState },
+            "the frontend's build trigger"
+        )
     }
 
     private suspend fun awaitUntil(condition: () -> Boolean) {
