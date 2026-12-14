@@ -21,7 +21,6 @@ import com.monkopedia.hauler.error
 import com.monkopedia.hauler.hauler
 import com.monkopedia.konstructor.common.DirtyState
 import com.monkopedia.konstructor.common.DirtyState.CLEAN
-import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_EXEC
 import com.monkopedia.konstructor.common.DirtyState.RENDER_FAILED
@@ -211,26 +210,10 @@ class KonstructionServiceImpl(
             val info = konstructionController.info
             if (info.dirtyState == NEEDS_COMPILE) {
                 konstructionController.compile()
-                var changedTargets = mutableListOf<KonstructionTarget>()
-                // A failed compile is COMPILE_FAILED, not CLEAN: CLEAN told
-                // `ScriptHostImpl.findScript` a broken import needed no compile (#139).
-                val newState =
-                    if (konstructionController.lastCompileResult().status == SUCCESS) {
-                        NEEDS_EXEC
-                    } else {
-                        COMPILE_FAILED
-                    }
-                val newInfo = info.copy(
-                    dirtyState = newState,
-                    targets = info.targets.map {
-                        if (it.state == NEEDS_COMPILE) {
-                            it.copy(state = newState)
-                                .also(changedTargets::add)
-                        } else {
-                            it
-                        }
-                    }
+                val newInfo = info.afterCompile(
+                    konstructionController.lastCompileResult().status == SUCCESS
                 )
+                val changedTargets = newInfo.targets - info.targets.toSet()
                 konstructionController.info = newInfo
                 broadcast {
                     onInfoChanged(newInfo, changedTargets)

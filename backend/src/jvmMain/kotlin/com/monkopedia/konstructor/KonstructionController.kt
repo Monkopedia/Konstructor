@@ -22,7 +22,9 @@ import com.monkopedia.hauler.debug
 import com.monkopedia.hauler.error
 import com.monkopedia.hauler.hauler
 import com.monkopedia.kcsg.KcsgScript
+import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
+import com.monkopedia.konstructor.common.DirtyState.NEEDS_EXEC
 import com.monkopedia.konstructor.common.KonstructionInfo
 import com.monkopedia.konstructor.common.TaskResult
 import com.monkopedia.konstructor.hostservices.ScriptManager
@@ -53,6 +55,19 @@ import kotlinx.serialization.json.decodeFromStream
  * separately, in the render's [TaskResult.taskArguments].
  */
 data class RenderedTargets(val allTargets: List<String>, val attemptedTargets: List<String>)
+
+/**
+ * This info after a compile that [succeeded] or didn't: NEEDS_EXEC, or COMPILE_FAILED, for the
+ * konstruction and every target that was waiting on it. A failed compile is COMPILE_FAILED,
+ * not CLEAN: CLEAN told `ScriptHostImpl.findScript` a broken import needed no compile (#139).
+ */
+internal fun KonstructionInfo.afterCompile(succeeded: Boolean): KonstructionInfo {
+    val newState = if (succeeded) NEEDS_EXEC else COMPILE_FAILED
+    return copy(
+        dirtyState = newState,
+        targets = targets.map { if (it.state == NEEDS_COMPILE) it.copy(state = newState) else it }
+    )
+}
 
 interface KonstructionController {
     val callSign: CallSign
