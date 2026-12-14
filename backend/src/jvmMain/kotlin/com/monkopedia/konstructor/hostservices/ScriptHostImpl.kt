@@ -18,9 +18,12 @@ package com.monkopedia.konstructor.hostservices
 import com.monkopedia.hauler.hauler
 import com.monkopedia.hauler.warn
 import com.monkopedia.konstructor.Config
+import com.monkopedia.konstructor.KonstructionController
 import com.monkopedia.konstructor.KonstructorManager
 import com.monkopedia.konstructor.WorkspaceImpl
-import com.monkopedia.konstructor.common.DirtyState.CLEAN
+import com.monkopedia.konstructor.afterCompile
+import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
+import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
 import com.monkopedia.konstructor.common.Konstruction
 import com.monkopedia.konstructor.common.KonstructionType.CSGS
 import com.monkopedia.konstructor.common.KonstructionType.STL
@@ -98,12 +101,7 @@ class ScriptHostImpl(
         val target = findTarget(csgsName)?.takeIf { it.type == CSGS }
             ?: error("$csgsName does not reference a target")
         val controller = KonstructorManager(config).controllerFor(target)
-        if (controller.info.dirtyState != CLEAN) {
-            controller.compile()
-            if (controller.lastCompileResult().status != SUCCESS) {
-                error("$csgsName does not compile successfully")
-            }
-        }
+        compileImport(controller, csgsName)
 
         return scriptManager.getScript(controller.paths, controller.info.konstruction.name)
     }
@@ -119,4 +117,19 @@ class ScriptHostImpl(
         }
         return target
     }
+}
+
+/**
+ * Compile an imported konstruction whose classes aren't current, and record it the way
+ * `KonstructionServiceImpl.compile` does. Runs on every render of every importer, so an import
+ * nobody opens (after a lib upgrade, #176, all of them) has to leave NEEDS_COMPILE here or it
+ * recompiles each time. COMPILE_FAILED is retried, and still errors, as #139 requires.
+ */
+internal suspend fun compileImport(controller: KonstructionController, name: String) {
+    val info = controller.info
+    if (info.dirtyState != NEEDS_COMPILE && info.dirtyState != COMPILE_FAILED) return
+    controller.compile()
+    val succeeded = controller.lastCompileResult().status == SUCCESS
+    controller.info = info.afterCompile(succeeded)
+    if (!succeeded) error("$name does not compile successfully")
 }

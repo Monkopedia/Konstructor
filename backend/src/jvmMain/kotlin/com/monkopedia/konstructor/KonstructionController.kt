@@ -22,11 +22,15 @@ import com.monkopedia.hauler.debug
 import com.monkopedia.hauler.error
 import com.monkopedia.hauler.hauler
 import com.monkopedia.kcsg.KcsgScript
+import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
+import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
+import com.monkopedia.konstructor.common.DirtyState.NEEDS_EXEC
 import com.monkopedia.konstructor.common.KonstructionInfo
 import com.monkopedia.konstructor.common.TaskResult
 import com.monkopedia.konstructor.hostservices.ScriptManager
 import com.monkopedia.konstructor.tasks.CompileTask
 import com.monkopedia.konstructor.tasks.ExecuteTask
+import com.monkopedia.konstructor.tasks.LibsJar
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.jvm.javaio.copyTo
 import java.io.File
@@ -51,6 +55,19 @@ import kotlinx.serialization.json.decodeFromStream
  * separately, in the render's [TaskResult.taskArguments].
  */
 data class RenderedTargets(val allTargets: List<String>, val attemptedTargets: List<String>)
+
+/**
+ * This info after a compile that [succeeded] or didn't: NEEDS_EXEC, or COMPILE_FAILED, for the
+ * konstruction and every target that was waiting on it. A failed compile is COMPILE_FAILED,
+ * not CLEAN: CLEAN told `ScriptHostImpl.findScript` a broken import needed no compile (#139).
+ */
+internal fun KonstructionInfo.afterCompile(succeeded: Boolean): KonstructionInfo {
+    val newState = if (succeeded) NEEDS_EXEC else COMPILE_FAILED
+    return copy(
+        dirtyState = newState,
+        targets = targets.map { if (it.state == NEEDS_COMPILE) it.copy(state = newState) else it }
+    )
+}
 
 interface KonstructionController {
     val callSign: CallSign
@@ -133,6 +150,9 @@ class KonstructionControllerImpl(
             // Atomic, like info.json: an in-place write killed midway left a torn
             // compile.json that lastCompileResult() then threw on (#166).
             writeInfo(paths.compileResultFile, config.json, result)
+            // After compile.json, so dying between the two leaves the old stamp and the
+            // next start rebuilds rather than trusting classes it can't vouch for (#176).
+            writeInfo(paths.libIdentityFile, config.json, LibsJar.getLibsIdentity(config))
         }
     }
 
@@ -197,7 +217,7 @@ class KonstructionControllerImpl(
         synchronized(this) {
             if (hasInitialized) return
             // Not marked initialized on failure, so a repaired file is read on the next access.
-            infoImpl = try {
+            val loaded: KonstructionInfo = try {
                 paths.infoFile.inputStream().use { input ->
                     config.json.decodeFromStream(input)
                 }
@@ -207,8 +227,33 @@ class KonstructionControllerImpl(
                     e
                 )
             }
+            infoImpl = loaded
             hasInitialized = true
+            if (builtAgainstAnotherLib()) {
+                // Through the setter, so the reset is persisted like any other state change.
+                info = loaded.copy(
+                    dirtyState = NEEDS_COMPILE,
+                    targets = loaded.targets.map { it.copy(state = NEEDS_COMPILE) }
+                )
+            }
         }
+    }
+
+    /**
+     * Whether the compiled classes, and so every render made from them, came from a lib jar
+     * other than the one this backend runs. The lib only changes across a restart, which is
+     * also the only time info is loaded, so this is checked here (#176). Without it a CLEAN
+     * konstruction kept serving the old lib's output until its next edit.
+     *
+     * Never compiled means nothing to invalidate. Compiled with no stamp (before #176) is
+     * unknown, so it is rebuilt once.
+     */
+    private fun builtAgainstAnotherLib(): Boolean {
+        if (!paths.compileResultFile.exists()) return false
+        val builtWith = runCatching {
+            paths.libIdentityFile.inputStream().use { config.json.decodeFromStream<String>(it) }
+        }.getOrNull()
+        return builtWith != LibsJar.getLibsIdentity(config)
     }
 
     override suspend fun read(): String {

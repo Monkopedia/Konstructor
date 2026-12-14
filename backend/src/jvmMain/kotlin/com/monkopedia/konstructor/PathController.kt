@@ -25,6 +25,8 @@ class PathController private constructor(private val config: Config) {
         val workspaceDir: File,
         val infoFile: File,
         val compileResultFile: File,
+        /** The lib identity [compileOutput] was compiled against (#176). */
+        val libIdentityFile: File,
         val compileOutput: File,
         val renderResultFile: File,
         val renderOutput: File,
@@ -42,6 +44,7 @@ class PathController private constructor(private val config: Config) {
             workspaceDir = File(config.dataDir, workspaceId),
             infoFile = File(scriptDir, "info.json"),
             compileResultFile = File(scriptDir, "compile.json"),
+            libIdentityFile = File(scriptDir, "lib.id"),
             compileOutput = File(scriptDir, "out"),
             renderResultFile = File(scriptDir, "result.json"),
             renderOutput = File(scriptDir, "renders"),
