@@ -36,7 +36,7 @@ internal class BlockableThread(label: String) : Closeable {
 
     /**
      * Acts like a [kotlinx.coroutines.runBlocking] except will only activate if on this thread
-     * and throws an exception if
+     * and throws an [IllegalStateException] if called from any other thread.
      */
     fun <T> blockForSuspension(exec: suspend () -> T): T {
         if (!threadLocal.get()) {
