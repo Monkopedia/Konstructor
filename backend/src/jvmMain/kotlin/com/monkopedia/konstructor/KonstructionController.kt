@@ -27,6 +27,7 @@ import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_EXEC
 import com.monkopedia.konstructor.common.KonstructionInfo
 import com.monkopedia.konstructor.common.TaskResult
+import com.monkopedia.konstructor.common.TaskStatus.SUCCESS
 import com.monkopedia.konstructor.hostservices.ScriptManager
 import com.monkopedia.konstructor.tasks.CompileTask
 import com.monkopedia.konstructor.tasks.ExecuteTask
@@ -69,10 +70,36 @@ internal fun KonstructionInfo.afterCompile(succeeded: Boolean): KonstructionInfo
     )
 }
 
+/**
+ * [compile][KonstructionController.compile], record the result with [afterCompile], and return
+ * the info from before and after it.
+ *
+ * Unless the source was edited during the compile: that edit has not been compiled, so its
+ * NEEDS_COMPILE stands and this records nothing and returns null. Writing the info read before
+ * the compile put NEEDS_EXEC over it, and the edit never compiled (#182). The check and the
+ * write are under [editLock][KonstructionController.editLock], which `set()` holds across its
+ * write and its NEEDS_COMPILE, so an edit can't land between them; the compile itself runs
+ * outside it.
+ */
+internal suspend fun KonstructionController.compileAndRecord():
+    Pair<KonstructionInfo, KonstructionInfo>? {
+    val source = read()
+    compile()
+    val succeeded = lastCompileResult().status == SUCCESS
+    return editLock.withLock {
+        if (read() != source) return@withLock null
+        val before = info
+        before to before.afterCompile(succeeded).also { info = it }
+    }
+}
+
 interface KonstructionController {
     val callSign: CallSign
     val paths: PathController.Paths
     val scriptLock: Mutex
+
+    /** Held by an edit while it writes the source and marks it NEEDS_COMPILE (#182). */
+    val editLock: Mutex
     var info: KonstructionInfo
 
     suspend fun read(): String
@@ -137,6 +164,7 @@ class KonstructionControllerImpl(
             }
         }
     override val scriptLock: Mutex = Mutex()
+    override val editLock: Mutex = Mutex()
 
     override suspend fun compile() {
         contentFileLock.withLock {

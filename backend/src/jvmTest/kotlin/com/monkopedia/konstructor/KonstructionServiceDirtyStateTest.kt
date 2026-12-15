@@ -34,6 +34,9 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -265,6 +268,70 @@ class KonstructionServiceDirtyStateTest {
             listOf(NEEDS_EXEC),
             listener.infoChanges.map { it.dirtyState },
             "the frontend's build trigger"
+        )
+    }
+
+    /**
+     * #182: an edit that lands while a compile is running has not been compiled, so it must
+     * leave the konstruction NEEDS_COMPILE. The compile used to write the state it read before
+     * compiling, moved on to NEEDS_EXEC, over the edit's NEEDS_COMPILE, and the edit was never
+     * compiled.
+     */
+    @Test
+    fun anEditDuringACompileStillNeedsCompile() = runBlocking {
+        controller.needsCompile()
+
+        editWhileCompiling { service.compile(Unit) }
+
+        assertEquals(1, controller.compileCalls, "the compile has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /** #182, the same race through the compile `findScript` runs for an import. */
+    @Test
+    fun anEditDuringAnImportCompileStillNeedsCompile() = runBlocking {
+        controller.needsCompile()
+
+        editWhileCompiling { compileImport(controller, "test") }
+
+        assertEquals(1, controller.compileCalls, "the compile has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /** Control: with no edit in the way, the same compile does move on to NEEDS_EXEC. */
+    @Test
+    fun aCompileWithNoEditNeedsExec() = runBlocking {
+        controller.needsCompile()
+        controller.content = "original"
+
+        compileImport(controller, "test")
+
+        assertEquals(1, controller.compileCalls, "the compile has to have been attempted")
+        assertEquals(NEEDS_EXEC, service.getInfo(Unit).dirtyState)
+    }
+
+    /** Run [compile] with `set()` landing after it has started compiling and before it ends. */
+    private suspend fun editWhileCompiling(compile: suspend () -> Unit) = coroutineScope {
+        controller.content = "original"
+        val compiling = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        controller.duringCompile = {
+            compiling.complete(Unit)
+            finish.await()
+        }
+        val running = async { compile() }
+        compiling.await()
+        service.set("edited")
+        finish.complete(Unit)
+        running.await()
+    }
+
+    private suspend fun assertEditStillNeedsCompile() {
+        val info = service.getInfo(Unit)
+        assertEquals(
+            listOf(NEEDS_COMPILE, NEEDS_COMPILE, NEEDS_COMPILE),
+            listOf(info.dirtyState) + info.targets.map { it.state },
+            "the edit was made after the compile read the source. Info: $info"
         )
     }
 
