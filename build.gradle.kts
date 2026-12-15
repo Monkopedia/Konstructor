@@ -76,7 +76,7 @@ allprojects {
 // apply the pin to every project's EnvSpec. Only the non-deprecated
 // EnvSpec.version Property API is used (the WasmNodeJsRootExtension.version =
 // setter fails under -Werror and is scheduled for removal in Kotlin 2.3).
-val pinnedNodeVersion = "22.11.0"
+val pinnedNodeVersion = "22.24.0"
 allprojects {
     plugins.withType<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsPlugin> {
         the<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec>().version.set(pinnedNodeVersion)
