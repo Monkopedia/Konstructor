@@ -180,20 +180,21 @@ class KonstructionServiceImpl(
 
     override suspend fun set(content: String) =
         callContext("set", baseCallSign = konstructionController.callSign) {
-            konstructionController.write(content)
-            val info = konstructionController.info
             var changedTargets = mutableListOf<KonstructionTarget>()
-            val newInfo = info.copy(
-                dirtyState = NEEDS_COMPILE,
-                targets = info.targets.map {
-                    if (it.state != NEEDS_COMPILE) {
-                        it.copy(state = NEEDS_COMPILE).also(changedTargets::add)
-                    } else {
-                        it
+            val newInfo = konstructionController.editLock.withLock {
+                konstructionController.write(content)
+                val info = konstructionController.info
+                info.copy(
+                    dirtyState = NEEDS_COMPILE,
+                    targets = info.targets.map {
+                        if (it.state != NEEDS_COMPILE) {
+                            it.copy(state = NEEDS_COMPILE).also(changedTargets::add)
+                        } else {
+                            it
+                        }
                     }
-                }
-            )
-            konstructionController.info = newInfo
+                ).also { konstructionController.info = it }
+            }
             broadcast {
                 onInfoChanged(newInfo, changedTargets, dirtyChanged = false)
                 onContentChange()
@@ -209,14 +210,10 @@ class KonstructionServiceImpl(
         callContext("compile", baseCallSign = konstructionController.callSign) {
             val info = konstructionController.info
             if (info.dirtyState == NEEDS_COMPILE) {
-                konstructionController.compile()
-                val newInfo = info.afterCompile(
-                    konstructionController.lastCompileResult().status == SUCCESS
-                )
-                val changedTargets = newInfo.targets - info.targets.toSet()
-                konstructionController.info = newInfo
-                broadcast {
-                    onInfoChanged(newInfo, changedTargets)
+                konstructionController.compileAndRecord()?.let { (before, after) ->
+                    broadcast {
+                        onInfoChanged(after, after.targets - before.targets.toSet())
+                    }
                 }
             } else if (info.dirtyState == NEEDS_EXEC) {
                 // Compiled but never rendered: what `findScript` leaves an import after a lib

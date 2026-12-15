@@ -42,6 +42,7 @@ internal class FakeController(
     override val callSign: CallSign = CallSign("test.fake")
     override val paths: PathController.Paths = PathController(config)["ws1", "k1"]
     override val scriptLock: Mutex = Mutex()
+    override val editLock: Mutex = Mutex()
 
     /** Targets that error out at execute time. Mutable so a test can un-break one. */
     val failing: MutableSet<String> = mutableSetOf()
@@ -54,6 +55,12 @@ internal class FakeController(
 
     /** What the next `compile` reports. */
     var compileStatus: TaskStatus = TaskStatus.SUCCESS
+
+    /** Run inside `compile`, so a test can hold a compile open while something else lands. */
+    var duringCompile: suspend () -> Unit = {}
+
+    /** The konstruction's source, as `read`/`write` see it. */
+    var content: String = ""
 
     /** How many times `compile` was entered. */
     var compileCalls: Int = 0
@@ -98,14 +105,17 @@ internal class FakeController(
     override suspend fun renderFile(target: String): File? =
         File(paths.renderOutput, "$target.stl").takeIf { it.exists() }
 
-    override suspend fun read(): String = unsupported("read")
+    override suspend fun read(): String = content
 
-    override suspend fun write(content: String) = unsupported("write")
+    override suspend fun write(content: String) {
+        this.content = content
+    }
 
     override suspend fun write(content: ByteReadChannel) = unsupported("write")
 
     override suspend fun compile() {
         compileCalls++
+        duringCompile()
         compileResult = TaskResult(status = compileStatus)
     }
 

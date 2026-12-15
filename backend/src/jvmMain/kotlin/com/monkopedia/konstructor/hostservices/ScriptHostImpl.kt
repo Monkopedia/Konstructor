@@ -21,13 +21,13 @@ import com.monkopedia.konstructor.Config
 import com.monkopedia.konstructor.KonstructionController
 import com.monkopedia.konstructor.KonstructorManager
 import com.monkopedia.konstructor.WorkspaceImpl
-import com.monkopedia.konstructor.afterCompile
 import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
 import com.monkopedia.konstructor.common.Konstruction
 import com.monkopedia.konstructor.common.KonstructionType.CSGS
 import com.monkopedia.konstructor.common.KonstructionType.STL
 import com.monkopedia.konstructor.common.TaskStatus.SUCCESS
+import com.monkopedia.konstructor.compileAndRecord
 import com.monkopedia.konstructor.lib.HostService
 import com.monkopedia.konstructor.lib.ScriptService
 import com.monkopedia.konstructor.tasks.LibsJar
@@ -128,8 +128,8 @@ class ScriptHostImpl(
 internal suspend fun compileImport(controller: KonstructionController, name: String) {
     val info = controller.info
     if (info.dirtyState != NEEDS_COMPILE && info.dirtyState != COMPILE_FAILED) return
-    controller.compile()
-    val succeeded = controller.lastCompileResult().status == SUCCESS
-    controller.info = info.afterCompile(succeeded)
-    if (!succeeded) error("$name does not compile successfully")
+    controller.compileAndRecord()
+    if (controller.lastCompileResult().status != SUCCESS) {
+        error("$name does not compile successfully")
+    }
 }
