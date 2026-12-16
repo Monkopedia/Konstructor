@@ -18,7 +18,8 @@ package com.monkopedia.konstructor.lib
 import com.monkopedia.kcsg.KcsgScript
 import com.monkopedia.ksrpc.channels.registerDefault
 import com.monkopedia.ksrpc.ksrpcEnvironment
-import com.monkopedia.ksrpc.sockets.withStdInOut
+import com.monkopedia.ksrpc.sockets.asConnection
+import com.monkopedia.ksrpc.use
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
@@ -26,7 +27,12 @@ import org.slf4j.LoggerFactory
 fun runKonstruction(args: Array<String>, script: KcsgScript, exec: KcsgScript.() -> Unit) {
     runBlocking {
         LoggerFactory.getILoggerFactory()
-        withStdInOut(ksrpcEnvironment { }) { connection ->
+        // stdout is the ksrpc channel. Keep the real stream for ksrpc and point
+        // System.out at stderr (which the host drains) so user-script prints
+        // can't inject bytes into the packet stream (#185).
+        val rpcOut = System.out
+        System.setOut(System.err)
+        (System.`in` to rpcOut).asConnection(ksrpcEnvironment { }).use { connection ->
             connection.registerDefault(ScriptServiceImpl(script, exec) as ScriptService)
             awaitCancellation()
         }

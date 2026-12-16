@@ -178,6 +178,23 @@ class SubprocessFailureTest {
     }
 
     /**
+     * A script that prints ordinary text to stdout (#185). The child's stdout is
+     * the ksrpc channel, so a line containing `:` reads as a bogus packet header
+     * and a bare `println()` as an early end-of-headers, corrupting the render.
+     * The child redirects System.out to stderr before user code runs, so these
+     * prints must leave the render SUCCESSful.
+     */
+    @Test
+    fun scriptPrintingToStdoutDoesNotCorruptRender() = runBlocking {
+        compile(STDOUT_PRINT_SCRIPT)
+
+        val targets = withTimeout(120_000) { render() }
+        assertEquals(listOf("printing"), targets)
+        val result = controller().lastRenderResult()
+        assertEquals(SUCCESS, result.status, "Printing script should render: $result")
+    }
+
+    /**
      * Cancel the coroutine driving a (slow) compile partway through. CompileTask
      * runs the kotlinc process under runInterruptible on a dedicated thread, so
      * cancellation should interrupt the wait, the subprocess should be reaped,
@@ -374,6 +391,20 @@ class SubprocessFailureTest {
                 }
             }
             export("noisy")
+        """.trimIndent()
+
+        // Prints header-like and blank lines on stdout, at top level and mid-build.
+        private val STDOUT_PRINT_SCRIPT = """
+            println("Content-Length: 12")
+            println()
+            val printing by primitive {
+                println("building: printing")
+                println()
+                cube {
+                    dimensions = xyz(1.0, 1.0, 1.0)
+                }
+            }
+            export("printing")
         """.trimIndent()
 
         // Builds, but slowly, giving a window to cancel mid-flight.
