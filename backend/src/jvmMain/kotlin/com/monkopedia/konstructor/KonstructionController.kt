@@ -72,25 +72,35 @@ internal fun KonstructionInfo.afterCompile(succeeded: Boolean): KonstructionInfo
 
 /**
  * [compile][KonstructionController.compile], record the result with [afterCompile], and return
- * the info from before and after it.
- *
- * Unless the source was edited during the compile: that edit has not been compiled, so its
- * NEEDS_COMPILE stands and this records nothing and returns null. Writing the info read before
- * the compile put NEEDS_EXEC over it, and the edit never compiled (#182). The check and the
- * write are under [editLock][KonstructionController.editLock], which `set()` holds across its
- * write and its NEEDS_COMPILE, so an edit can't land between them; the compile itself runs
- * outside it.
+ * the info from before and after it, or null if the source was edited meanwhile; see
+ * [recordUnlessEdited].
  */
 internal suspend fun KonstructionController.compileAndRecord():
     Pair<KonstructionInfo, KonstructionInfo>? {
     val source = read()
     compile()
     val succeeded = lastCompileResult().status == SUCCESS
-    return editLock.withLock {
-        if (read() != source) return@withLock null
-        val before = info
-        before to before.afterCompile(succeeded).also { info = it }
-    }
+    return recordUnlessEdited(source) { it.afterCompile(succeeded) }
+}
+
+/**
+ * Record what a compile or render of [source] produced, by applying [update] to the current
+ * info, and return the info from before and after it.
+ *
+ * Unless the source is no longer [source]: an edit landed during the build, has not been built,
+ * so its NEEDS_COMPILE stands and this records nothing and returns null. Writing over it lost
+ * the edit, which then never compiled (#182 for a compile, #187 for a render). The check and the
+ * write are under [editLock][KonstructionController.editLock], which `set()` holds across its
+ * write and its NEEDS_COMPILE, so an edit can't land between them; the build itself runs
+ * outside it.
+ */
+internal suspend fun KonstructionController.recordUnlessEdited(
+    source: String,
+    update: (KonstructionInfo) -> KonstructionInfo
+): Pair<KonstructionInfo, KonstructionInfo>? = editLock.withLock {
+    if (read() != source) return@withLock null
+    val before = info
+    before to update(before).also { info = it }
 }
 
 interface KonstructionController {

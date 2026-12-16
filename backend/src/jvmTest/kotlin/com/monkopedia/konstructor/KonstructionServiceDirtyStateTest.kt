@@ -35,6 +35,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -310,6 +312,99 @@ class KonstructionServiceDirtyStateTest {
         assertEquals(NEEDS_EXEC, service.getInfo(Unit).dirtyState)
     }
 
+    /**
+     * #187: the render side of #182. An edit that lands while a render is running has not been
+     * compiled, so it must leave the konstruction NEEDS_COMPILE. The render used to write CLEAN
+     * onto the info it read before rendering, over the edit's NEEDS_COMPILE.
+     */
+    @Test
+    fun anEditDuringARenderStillNeedsCompile() = runBlocking {
+        editWhileRendering()
+
+        assertEquals(1, controller.renderCalls, "the render has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /** #187, through a render that failed, which wrote RENDER_FAILED over the edit instead. */
+    @Test
+    fun anEditDuringAFailedRenderStillNeedsCompile() = runBlocking {
+        controller.failing += "bad"
+
+        editWhileRendering()
+
+        assertEquals(1, controller.renderCalls, "the render has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /**
+     * `editLock` itself, which the content check alone does not cover: an edit that lands after
+     * the compile has found the source unchanged, but before it records, must not be recorded
+     * over. `set()` is started inside that window and has to wait it out. Without the lock it
+     * marks NEEDS_COMPILE there, and the record moves that on to NEEDS_EXEC.
+     */
+    @Test
+    fun anEditCannotLandBetweenTheSourceCheckAndTheRecord() = runBlocking {
+        controller.needsCompile()
+        controller.content = "original"
+        coroutineScope {
+            var edit: Deferred<Unit>? = null
+            controller.duringCompile = {
+                // The next read is the record's check of the source.
+                controller.duringRead = {
+                    controller.duringRead = {}
+                    edit = async(start = CoroutineStart.UNDISPATCHED) { service.set("edited") }
+                }
+            }
+
+            service.compile(Unit)
+            checkNotNull(edit) { "the edit has to have been started inside the window" }.await()
+        }
+
+        assertEquals(1, controller.compileCalls, "the compile has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /**
+     * #187: an edit that lands after `konstruct()` has seen NEEDS_EXEC but before it snapshots
+     * the source. The render still runs the classes from before the edit, so the edit must be
+     * left NEEDS_COMPILE. With the snapshot taken apart from the state it was already the edited
+     * source, so the render's record found nothing changed and wrote CLEAN over the edit.
+     */
+    @Test
+    fun anEditBeforeTheRenderSnapshotsTheSourceStillNeedsCompile() = runBlocking {
+        controller.content = "original"
+        coroutineScope {
+            var edit: Deferred<Unit>? = null
+            // The first read is konstruct()'s snapshot of the source.
+            controller.beforeRead = {
+                controller.beforeRead = {}
+                edit = async(start = CoroutineStart.UNDISPATCHED) { service.set("edited") }
+            }
+
+            service.konstruct("good")
+            checkNotNull(edit) { "the edit has to have been started before the snapshot" }.await()
+        }
+
+        assertEquals(1, controller.renderCalls, "the render has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /** Run a render with `set()` landing after it has started rendering and before it ends. */
+    private suspend fun editWhileRendering() = coroutineScope {
+        controller.content = "original"
+        val rendering = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        controller.duringRender = {
+            rendering.complete(Unit)
+            finish.await()
+        }
+        val running = async { service.konstruct("good") }
+        rendering.await()
+        service.set("edited")
+        finish.complete(Unit)
+        running.await()
+    }
+
     /** Run [compile] with `set()` landing after it has started compiling and before it ends. */
     private suspend fun editWhileCompiling(compile: suspend () -> Unit) = coroutineScope {
         controller.content = "original"
@@ -331,7 +426,7 @@ class KonstructionServiceDirtyStateTest {
         assertEquals(
             listOf(NEEDS_COMPILE, NEEDS_COMPILE, NEEDS_COMPILE),
             listOf(info.dirtyState) + info.targets.map { it.state },
-            "the edit was made after the compile read the source. Info: $info"
+            "the edit has not been built. Info: $info"
         )
     }
 
