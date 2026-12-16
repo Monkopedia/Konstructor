@@ -59,6 +59,15 @@ internal class FakeController(
     /** Run inside `compile`, so a test can hold a compile open while something else lands. */
     var duringCompile: suspend () -> Unit = {}
 
+    /** Run inside `render`, so a test can hold a render open while something else lands. */
+    var duringRender: suspend () -> Unit = {}
+
+    /**
+     * Run inside `read`, after it has the source and before it returns it, so a test can land
+     * something between a check of the source and what the caller does with it.
+     */
+    var duringRead: suspend () -> Unit = {}
+
     /** The konstruction's source, as `read`/`write` see it. */
     var content: String = ""
 
@@ -78,6 +87,7 @@ internal class FakeController(
 
     override suspend fun render(targets: List<String>): RenderedTargets {
         renderCalls++
+        duringRender()
         paths.renderOutput.mkdirs()
         val built = attemptedTargets.filter { it !in failing }
         for (target in attemptedTargets) {
@@ -105,7 +115,7 @@ internal class FakeController(
     override suspend fun renderFile(target: String): File? =
         File(paths.renderOutput, "$target.stl").takeIf { it.exists() }
 
-    override suspend fun read(): String = content
+    override suspend fun read(): String = content.also { duringRead() }
 
     override suspend fun write(content: String) {
         this.content = content

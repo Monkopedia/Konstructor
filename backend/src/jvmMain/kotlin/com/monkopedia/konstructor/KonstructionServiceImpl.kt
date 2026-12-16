@@ -271,51 +271,51 @@ class KonstructionServiceImpl(
             if (info.dirtyState == NEEDS_EXEC ||
                 info.targets.any { it.name in targets && it.state == NEEDS_EXEC }
             ) {
+                val source = konstructionController.read()
                 val rendered = konstructionController.render(targets)
                 val lastRender = konstructionController.lastRenderResult()
                 val latestBuilt = lastRender.taskArguments
-                val existingTargets = info.targets.associateBy { it.name }
-                val changedTargets = mutableListOf<KonstructionTarget>()
-                val targets = rendered.allTargets.map { target ->
-                    val dirtyState = when {
-                        target in latestBuilt -> CLEAN
+                // Onto the info as it is now, and not if an edit landed during the render: the
+                // info read above would put CLEAN over the edit's NEEDS_COMPILE (#187).
+                val recorded = konstructionController.recordUnlessEdited(source) { current ->
+                    val existingTargets = current.targets.associateBy { it.name }
+                    current.copy(
+                        // What the render reported, not an unconditional CLEAN. `ExecuteTask`
+                        // fails the whole render when any attempted target errors, so this says
+                        // "the last build worked" / "it did not" — and a konstruction whose
+                        // render just failed no longer reads CLEAN to `ScriptHostImpl.findScript`
+                        // or to anything else treating the flag as "last build was good" (#117).
+                        //
+                        // Deliberately NOT NEEDS_EXEC: that is the frontend's auto-build trigger
+                        // (`KonstructionViewModel.onInfoChanged`), so a permanently-failing
+                        // target would loop render -> fail -> re-request. RENDER_FAILED carries
+                        // the failure without asking for a retry; the retry route is the
+                        // per-target NEEDS_EXEC below, which the guard's second clause reads
+                        // (#104).
+                        dirtyState = if (lastRender.status == SUCCESS) CLEAN else RENDER_FAILED,
+                        targets = rendered.allTargets.map { target ->
+                            val dirtyState = when {
+                                target in latestBuilt -> CLEAN
 
-                        // Attempted but not built: leave it dirty so the guard above lets a
-                        // later request re-enter render(). Keeping its previous state would
-                        // record a target that had already built as CLEAN even though its
-                        // render just failed, and the retry would be skipped in favour of
-                        // re-broadcasting the stale failure (#104).
-                        target in rendered.attemptedTargets -> NEEDS_EXEC
+                                // Attempted but not built: leave it dirty so the guard above
+                                // lets a later request re-enter render(). Keeping its previous
+                                // state would record a target that had already built as CLEAN
+                                // even though its render just failed, and the retry would be
+                                // skipped in favour of re-broadcasting the stale failure (#104).
+                                target in rendered.attemptedTargets -> NEEDS_EXEC
 
-                        // Untouched by this render, so its state is still whatever it was.
-                        else -> existingTargets[target]?.state ?: NEEDS_EXEC
-                    }
-                    existingTargets[target]?.let {
-                        if (it.state != dirtyState) {
-                            it.copy(state = dirtyState).also(changedTargets::add)
-                        } else {
-                            it
+                                // Untouched by this render, so its state is still whatever it was.
+                                else -> existingTargets[target]?.state ?: NEEDS_EXEC
+                            }
+                            existingTargets[target]?.copy(state = dirtyState)
+                                ?: KonstructionTarget(target, dirtyState)
                         }
-                    } ?: KonstructionTarget(target, dirtyState).also(changedTargets::add)
+                    )
                 }
-                val newInfo = info.copy(
-                    // What the render reported, not an unconditional CLEAN. `ExecuteTask`
-                    // fails the whole render when any attempted target errors, so this says
-                    // "the last build worked" / "it did not" — and a konstruction whose
-                    // render just failed no longer reads CLEAN to `ScriptHostImpl.findScript`
-                    // or to anything else treating the flag as "last build was good" (#117).
-                    //
-                    // Deliberately NOT NEEDS_EXEC: that is the frontend's auto-build trigger
-                    // (`KonstructionViewModel.onInfoChanged`), so a permanently-failing target
-                    // would loop render -> fail -> re-request. RENDER_FAILED carries the
-                    // failure without asking for a retry; the retry route is the per-target
-                    // NEEDS_EXEC above, which the second clause of the guard reads (#104).
-                    dirtyState = if (lastRender.status == SUCCESS) CLEAN else RENDER_FAILED,
-                    targets = targets
-                )
-                konstructionController.info = newInfo
                 broadcast {
-                    onInfoChanged(newInfo, changedTargets)
+                    recorded?.let { (before, after) ->
+                        onInfoChanged(after, after.targets - before.targets.toSet())
+                    }
                     // Every attempted target, not only the built ones: render() leaves no STL
                     // for an attempted target that failed to build, so it broadcasts a null
                     // render (konstructed() finds no file) to clear the geometry the editor is
