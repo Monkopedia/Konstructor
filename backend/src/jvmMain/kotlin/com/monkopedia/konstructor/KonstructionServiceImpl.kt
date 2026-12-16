@@ -267,11 +267,15 @@ class KonstructionServiceImpl(
 
     private suspend fun konstruct(targets: List<String>): TaskResult =
         callContext("konstructTargets", baseCallSign = konstructionController.callSign) {
-            val info = konstructionController.info
+            // Together, under the lock `set()` writes and marks NEEDS_COMPILE under: a source
+            // read after the state could already be an edit the render below won't build, and
+            // the record would then find it unchanged and put CLEAN over it (#187).
+            val (source, info) = konstructionController.editLock.withLock {
+                konstructionController.read() to konstructionController.info
+            }
             if (info.dirtyState == NEEDS_EXEC ||
                 info.targets.any { it.name in targets && it.state == NEEDS_EXEC }
             ) {
-                val source = konstructionController.read()
                 val rendered = konstructionController.render(targets)
                 val lastRender = konstructionController.lastRenderResult()
                 val latestBuilt = lastRender.taskArguments

@@ -62,6 +62,9 @@ internal class FakeController(
     /** Run inside `render`, so a test can hold a render open while something else lands. */
     var duringRender: suspend () -> Unit = {}
 
+    /** Run inside `read`, before it reads the source, so a test can land an edit just ahead of it. */
+    var beforeRead: suspend () -> Unit = {}
+
     /**
      * Run inside `read`, after it has the source and before it returns it, so a test can land
      * something between a check of the source and what the caller does with it.
@@ -115,7 +118,10 @@ internal class FakeController(
     override suspend fun renderFile(target: String): File? =
         File(paths.renderOutput, "$target.stl").takeIf { it.exists() }
 
-    override suspend fun read(): String = content.also { duringRead() }
+    override suspend fun read(): String {
+        beforeRead()
+        return content.also { duringRead() }
+    }
 
     override suspend fun write(content: String) {
         this.content = content

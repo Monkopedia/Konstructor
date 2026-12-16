@@ -364,6 +364,31 @@ class KonstructionServiceDirtyStateTest {
         assertEditStillNeedsCompile()
     }
 
+    /**
+     * #187: an edit that lands after `konstruct()` has seen NEEDS_EXEC but before it snapshots
+     * the source. The render still runs the classes from before the edit, so the edit must be
+     * left NEEDS_COMPILE. With the snapshot taken apart from the state it was already the edited
+     * source, so the render's record found nothing changed and wrote CLEAN over the edit.
+     */
+    @Test
+    fun anEditBeforeTheRenderSnapshotsTheSourceStillNeedsCompile() = runBlocking {
+        controller.content = "original"
+        coroutineScope {
+            var edit: Deferred<Unit>? = null
+            // The first read is konstruct()'s snapshot of the source.
+            controller.beforeRead = {
+                controller.beforeRead = {}
+                edit = async(start = CoroutineStart.UNDISPATCHED) { service.set("edited") }
+            }
+
+            service.konstruct("good")
+            checkNotNull(edit) { "the edit has to have been started before the snapshot" }.await()
+        }
+
+        assertEquals(1, controller.renderCalls, "the render has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
     /** Run a render with `set()` landing after it has started rendering and before it ends. */
     private suspend fun editWhileRendering() = coroutineScope {
         controller.content = "original"
@@ -401,7 +426,7 @@ class KonstructionServiceDirtyStateTest {
         assertEquals(
             listOf(NEEDS_COMPILE, NEEDS_COMPILE, NEEDS_COMPILE),
             listOf(info.dirtyState) + info.targets.map { it.state },
-            "the edit was made after the build read the source. Info: $info"
+            "the edit has not been built. Info: $info"
         )
     }
 
