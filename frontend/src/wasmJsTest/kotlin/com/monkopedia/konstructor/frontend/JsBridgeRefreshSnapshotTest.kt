@@ -165,6 +165,58 @@ class JsBridgeRefreshSnapshotTest {
         }
     }
 
+    @Test
+    fun anUnrelatedRefreshAfterRefreshKonstructionsKeepsTheNewList() = runTest {
+        // Issue #143: refreshKonstructions published the new list but left the
+        // name cache feeding install()'s combine on the old one, so the next
+        // refreshTrigger bump from anywhere (here: a keymap change) rebuilt the
+        // snapshot from the stale cache and reverted the list.
+        val fixture = bridgeFixture(backgroundScope)
+        fixture.spaceListVm.selectWorkspace(WORKSPACE_ID)
+        // install() publishes from backgroundScope, which advanceUntilIdle()
+        // does not wait for; runCurrent() drains it at the current instant.
+        JsBridge.install(
+            scope = backgroundScope,
+            serviceHolder = fixture.serviceHolder,
+            mutations = WorkspaceMutations(fixture.serviceHolder),
+            spaceListVm = fixture.spaceListVm,
+            settingsVm = fixture.settingsVm
+        )
+        runCurrent()
+        // Instrument check: the combine path is live and starts on the old list.
+        assertEquals(listOf("alpha", "beta"), publishedSnapshot().konstructionNames)
+
+        fixture.konstructionNames += "gamma"
+        JsBridge.refreshKonstructions(
+            serviceHolder = fixture.serviceHolder,
+            spaceListVm = fixture.spaceListVm,
+            settingsVm = fixture.settingsVm,
+            konstructionVm = null
+        )
+        runCurrent()
+        assertEquals(
+            listOf("alpha", "beta", "gamma"),
+            publishedSnapshot().konstructionNames,
+            "refresh should have published the new list"
+        )
+
+        // Settings persist to localStorage across tests, so pick a keymap that
+        // differs from the current one: an unchanged value would not bump
+        // refreshTrigger and the assertions below would pass vacuously.
+        val otherKeymap = KeymapName.entries.first { it != fixture.settingsVm.keymap.value }
+        fixture.settingsVm.setKeymap(otherKeymap)
+        runCurrent()
+        val state = publishedSnapshot()
+        // Instrument check: the keymap bump really did republish.
+        assertEquals(otherKeymap.name, state.keymap, "the unrelated change should republish")
+        assertEquals(
+            listOf("alpha", "beta", "gamma"),
+            state.konstructionNames,
+            "an unrelated refreshTrigger bump must not revert the konstruction list"
+        )
+        assertEquals(3, state.konstructionCount)
+    }
+
     private fun publishedSnapshot(): AppStateSnapshot {
         val raw = readBridgeStateJson()
         assertNotNull(raw, "nothing was published to globalThis.__konstructor.state")
@@ -177,39 +229,41 @@ private const val WORKSPACE_ID = "ws-1"
 private class BridgeFixture(
     val serviceHolder: ServiceHolder,
     val spaceListVm: SpaceListViewModel,
-    val settingsVm: SettingsViewModel
+    val settingsVm: SettingsViewModel,
+    val konstructionNames: MutableList<String>
 )
 
 private fun bridgeFixture(scope: CoroutineScope): BridgeFixture {
+    val konstructionNames = mutableListOf("alpha", "beta")
     val serviceHolder = ServiceHolder(
-        ConnectionFactory { FakeServiceConnection() },
+        ConnectionFactory { FakeServiceConnection(konstructionNames) },
         scope,
         MutableStateFlow(true)
     )
     val spaceListVm = SpaceListViewModel(serviceHolder, WorkspaceMutations(serviceHolder))
-    return BridgeFixture(serviceHolder, spaceListVm, SettingsViewModel())
+    return BridgeFixture(serviceHolder, spaceListVm, SettingsViewModel(), konstructionNames)
 }
 
-private class FakeServiceConnection : ServiceConnection {
-    override val stub: Konstructor = FakeKonstructor()
+private class FakeServiceConnection(names: List<String>) : ServiceConnection {
+    override val stub: Konstructor = FakeKonstructor(names)
     override suspend fun close() = Unit
 }
 
-private class FakeKonstructor : Konstructor {
+private class FakeKonstructor(private val names: List<String>) : Konstructor {
     override suspend fun ping(u: Unit) = Unit
     override suspend fun list(u: Unit): List<Space> = listOf(Space(WORKSPACE_ID, "Workspace 1"))
-    override suspend fun get(id: String): Workspace = FakeWorkspace(id)
+    override suspend fun get(id: String): Workspace = FakeWorkspace(id, names)
     override suspend fun konstruction(id: Konstruction): KonstructionService = error("unused")
     override suspend fun create(newItem: Space): Space = error("unused")
     override suspend fun delete(item: Space) = error("unused")
     override suspend fun getGlobalShipper(u: Unit): Shipper = error("unused")
 }
 
-private class FakeWorkspace(private val workspaceId: String) : Workspace {
-    override suspend fun list(u: Unit): List<Konstruction> = listOf(
-        Konstruction(name = "alpha", workspaceId = workspaceId, id = "k1"),
-        Konstruction(name = "beta", workspaceId = workspaceId, id = "k2")
-    )
+private class FakeWorkspace(private val workspaceId: String, private val names: List<String>) :
+    Workspace {
+    override suspend fun list(u: Unit): List<Konstruction> = names.mapIndexed { i, name ->
+        Konstruction(name = name, workspaceId = workspaceId, id = "k${i + 1}")
+    }
 
     override suspend fun create(newItem: Konstruction): Konstruction = error("unused")
     override suspend fun delete(item: Konstruction) = error("unused")
