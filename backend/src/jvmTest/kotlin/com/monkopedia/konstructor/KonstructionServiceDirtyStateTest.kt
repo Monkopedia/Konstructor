@@ -389,6 +389,66 @@ class KonstructionServiceDirtyStateTest {
         assertEditStillNeedsCompile()
     }
 
+    /**
+     * #183: two build requests for the same konstruction, the second arriving while the first is
+     * rendering, render once. The second used to read NEEDS_EXEC before the first had recorded
+     * CLEAN and render it all again. Two services, as two open viewers have: the render is
+     * per konstruction, not per connection.
+     */
+    @Test
+    fun aBuildRequestedDuringARenderDoesNotRenderAgain() = runBlocking {
+        val results = buildTwiceWhileRendering(during = {})
+
+        assertEquals(1, controller.renderCalls, "the second request must not render again")
+        assertEquals(listOf(TaskStatus.SUCCESS, TaskStatus.SUCCESS), results.map { it.status })
+        val info = service.getInfo(Unit)
+        assertEquals(
+            listOf(CLEAN, CLEAN, CLEAN),
+            listOf(info.dirtyState) + info.targets.map { it.state },
+            "Info: $info"
+        )
+    }
+
+    /**
+     * #183 with #187: an edit that lands during the first render is not blocked by the waiting
+     * build, and the waiting build, finding NEEDS_COMPILE, leaves it for the compile.
+     */
+    @Test
+    fun aBuildRequestedDuringARenderLeavesAnEditNeedingCompile() = runBlocking {
+        controller.content = "original"
+
+        buildTwiceWhileRendering(during = { service.set("edited") })
+
+        assertEquals(1, controller.renderCalls, "the second request must not render again")
+        assertEditStillNeedsCompile()
+    }
+
+    /**
+     * Start a build, and once it is rendering start a second through another service, run
+     * [during], then let the render finish. Returns both builds' results.
+     */
+    private suspend fun buildTwiceWhileRendering(during: suspend () -> Unit) = coroutineScope {
+        val other = KonstructionServiceImpl(
+            config = env.config,
+            workspaceId = "ws1",
+            id = "k1",
+            warehouseWrapper = WarehouseWrapper(),
+            onClose = {}
+        )
+        val rendering = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        controller.duringRender = {
+            rendering.complete(Unit)
+            finish.await()
+        }
+        val first = async { service.konstruct("good") }
+        rendering.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { other.konstruct("good") }
+        withTimeout(5_000) { during() }
+        finish.complete(Unit)
+        withTimeout(5_000) { listOf(first.await(), second.await()) }
+    }
+
     /** Run a render with `set()` landing after it has started rendering and before it ends. */
     private suspend fun editWhileRendering() = coroutineScope {
         controller.content = "original"
