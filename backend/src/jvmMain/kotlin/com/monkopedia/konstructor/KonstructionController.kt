@@ -110,6 +110,12 @@ interface KonstructionController {
 
     /** Held by an edit while it writes the source and marks it NEEDS_COMPILE (#182). */
     val editLock: Mutex
+
+    /**
+     * Held by a build from its check that a render is owed through recording the render, so a
+     * second build waits and then finds it done (#183). Taken before [editLock], never inside.
+     */
+    val renderLock: Mutex
     var info: KonstructionInfo
 
     suspend fun read(): String
@@ -175,6 +181,7 @@ class KonstructionControllerImpl(
         }
     override val scriptLock: Mutex = Mutex()
     override val editLock: Mutex = Mutex()
+    override val renderLock: Mutex = Mutex()
 
     override suspend fun compile() {
         contentFileLock.withLock {

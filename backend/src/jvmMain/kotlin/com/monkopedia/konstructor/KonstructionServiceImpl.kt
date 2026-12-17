@@ -267,71 +267,86 @@ class KonstructionServiceImpl(
 
     private suspend fun konstruct(targets: List<String>): TaskResult =
         callContext("konstructTargets", baseCallSign = konstructionController.callSign) {
-            // Together, under the lock `set()` writes and marks NEEDS_COMPILE under: a source
-            // read after the state could already be an edit the render below won't build, and
-            // the record would then find it unchanged and put CLEAN over it (#187).
-            val (source, info) = konstructionController.editLock.withLock {
-                konstructionController.read() to konstructionController.info
-            }
-            if (info.dirtyState == NEEDS_EXEC ||
-                info.targets.any { it.name in targets && it.state == NEEDS_EXEC }
-            ) {
-                val rendered = konstructionController.render(targets)
-                val lastRender = konstructionController.lastRenderResult()
-                val latestBuilt = lastRender.taskArguments
-                // Onto the info as it is now, and not if an edit landed during the render: the
-                // info read above would put CLEAN over the edit's NEEDS_COMPILE (#187).
-                val recorded = konstructionController.recordUnlessEdited(source) { current ->
-                    val existingTargets = current.targets.associateBy { it.name }
-                    current.copy(
-                        // What the render reported, not an unconditional CLEAN. `ExecuteTask`
-                        // fails the whole render when any attempted target errors, so this says
-                        // "the last build worked" / "it did not" — and a konstruction whose
-                        // render just failed no longer reads CLEAN to `ScriptHostImpl.findScript`
-                        // or to anything else treating the flag as "last build was good" (#117).
-                        //
-                        // Deliberately NOT NEEDS_EXEC: that is the frontend's auto-build trigger
-                        // (`KonstructionViewModel.onInfoChanged`), so a permanently-failing
-                        // target would loop render -> fail -> re-request. RENDER_FAILED carries
-                        // the failure without asking for a retry; the retry route is the
-                        // per-target NEEDS_EXEC below, which the guard's second clause reads
-                        // (#104).
-                        dirtyState = if (lastRender.status == SUCCESS) CLEAN else RENDER_FAILED,
-                        targets = rendered.allTargets.map { target ->
-                            val dirtyState = when {
-                                target in latestBuilt -> CLEAN
-
-                                // Attempted but not built: leave it dirty so the guard above
-                                // lets a later request re-enter render(). Keeping its previous
-                                // state would record a target that had already built as CLEAN
-                                // even though its render just failed, and the retry would be
-                                // skipped in favour of re-broadcasting the stale failure (#104).
-                                target in rendered.attemptedTargets -> NEEDS_EXEC
-
-                                // Untouched by this render, so its state is still whatever it was.
-                                else -> existingTargets[target]?.state ?: NEEDS_EXEC
-                            }
-                            existingTargets[target]?.copy(state = dirtyState)
-                                ?: KonstructionTarget(target, dirtyState)
-                        }
-                    )
+            // Held through the record, so a build requested while this one renders waits and
+            // then finds the render done instead of rendering it again (#183). Not editLock:
+            // set() must still land during the render, and #187 then keeps it NEEDS_COMPILE.
+            konstructionController.renderLock.withLock {
+                // Together, under the lock `set()` writes and marks NEEDS_COMPILE under: a source
+                // read after the state could already be an edit the render below won't build, and
+                // the record would then find it unchanged and put CLEAN over it (#187).
+                val (source, info) = konstructionController.editLock.withLock {
+                    konstructionController.read() to konstructionController.info
                 }
-                broadcast {
-                    recorded?.let { (before, after) ->
-                        onInfoChanged(after, after.targets - before.targets.toSet())
-                    }
-                    // Every attempted target, not only the built ones: render() leaves no STL
-                    // for an attempted target that failed to build, so it broadcasts a null
-                    // render (konstructed() finds no file) to clear the geometry the editor is
-                    // still showing for it.
-                    for (attempted in rendered.attemptedTargets) {
-                        onRenderChanged(
-                            KonstructionRender(
-                                info.konstruction,
-                                attempted,
-                                konstructed(attempted)
-                            )
+                if (info.dirtyState == NEEDS_EXEC ||
+                    info.targets.any { it.name in targets && it.state == NEEDS_EXEC }
+                ) {
+                    val rendered = konstructionController.render(targets)
+                    val lastRender = konstructionController.lastRenderResult()
+                    val latestBuilt = lastRender.taskArguments
+                    // Onto the info as it is now, and not if an edit landed during the render: the
+                    // info read above would put CLEAN over the edit's NEEDS_COMPILE (#187).
+                    val recorded = konstructionController.recordUnlessEdited(source) { current ->
+                        val existingTargets = current.targets.associateBy { it.name }
+                        current.copy(
+                            // What the render reported, not an unconditional CLEAN. `ExecuteTask`
+                            // fails the whole render when any attempted target errors, so this
+                            // says "the last build worked" / "it did not" — and a konstruction
+                            // whose render just failed no longer reads CLEAN to
+                            // `ScriptHostImpl.findScript` or to anything else treating the flag as
+                            // "last build was good" (#117).
+                            //
+                            // Deliberately NOT NEEDS_EXEC: that is the frontend's auto-build
+                            // trigger (`KonstructionViewModel.onInfoChanged`), so a
+                            // permanently-failing target would loop render -> fail -> re-request.
+                            // RENDER_FAILED carries the failure without asking for a retry; the
+                            // retry route is the per-target NEEDS_EXEC below, which the guard's
+                            // second clause reads (#104).
+                            dirtyState = if (lastRender.status == SUCCESS) CLEAN else RENDER_FAILED,
+                            targets = rendered.allTargets.map { target ->
+                                val dirtyState = when {
+                                    target in latestBuilt -> CLEAN
+
+                                    // Attempted but not built: leave it dirty so the guard above
+                                    // lets a later request re-enter render(). Keeping its previous
+                                    // state would record a target that had already built as CLEAN
+                                    // even though its render just failed, and the retry would be
+                                    // skipped in favour of re-broadcasting the stale failure
+                                    // (#104).
+                                    target in rendered.attemptedTargets -> NEEDS_EXEC
+
+                                    // Untouched by this render, so its state is still whatever it
+                                    // was.
+                                    else -> existingTargets[target]?.state ?: NEEDS_EXEC
+                                }
+                                existingTargets[target]?.copy(state = dirtyState)
+                                    ?: KonstructionTarget(target, dirtyState)
+                            }
                         )
+                    }
+                    broadcast {
+                        recorded?.let { (before, after) ->
+                            onInfoChanged(after, after.targets - before.targets.toSet())
+                        }
+                        // Every attempted target, not only the built ones: render() leaves no STL
+                        // for an attempted target that failed to build, so it broadcasts a null
+                        // render (konstructed() finds no file) to clear the geometry the editor is
+                        // still showing for it.
+                        for (attempted in rendered.attemptedTargets) {
+                            onRenderChanged(
+                                KonstructionRender(
+                                    info.konstruction,
+                                    attempted,
+                                    konstructed(attempted)
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    // Already built, maybe by a build this one waited on, whose broadcasts went
+                    // to its own connection's listeners only. Restate the info so this one's
+                    // viewer loads the renders instead of staying at NEEDS_EXEC (#183).
+                    broadcast {
+                        onInfoChanged(info, emptyList(), dirtyChanged = false)
                     }
                 }
             }

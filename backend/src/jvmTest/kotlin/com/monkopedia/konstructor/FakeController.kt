@@ -43,6 +43,7 @@ internal class FakeController(
     override val paths: PathController.Paths = PathController(config)["ws1", "k1"]
     override val scriptLock: Mutex = Mutex()
     override val editLock: Mutex = Mutex()
+    override val renderLock: Mutex = Mutex()
 
     /** Targets that error out at execute time. Mutable so a test can un-break one. */
     val failing: MutableSet<String> = mutableSetOf()
