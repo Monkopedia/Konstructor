@@ -341,6 +341,13 @@ class KonstructionServiceImpl(
                             )
                         }
                     }
+                } else {
+                    // Already built, maybe by a build this one waited on, whose broadcasts went
+                    // to its own connection's listeners only. Restate the info so this one's
+                    // viewer loads the renders instead of staying at NEEDS_EXEC (#183).
+                    broadcast {
+                        onInfoChanged(info, emptyList(), dirtyChanged = false)
+                    }
                 }
             }
             renderResult().also { result ->

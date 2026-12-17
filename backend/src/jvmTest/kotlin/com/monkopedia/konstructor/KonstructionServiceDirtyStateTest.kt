@@ -90,13 +90,7 @@ class KonstructionServiceDirtyStateTest {
             )
         )
         installController(env.config, "ws1", "k1", controller)
-        service = KonstructionServiceImpl(
-            config = env.config,
-            workspaceId = "ws1",
-            id = "k1",
-            warehouseWrapper = WarehouseWrapper(),
-            onClose = {}
-        )
+        service = newService()
     }
 
     @AfterTest
@@ -424,17 +418,39 @@ class KonstructionServiceDirtyStateTest {
     }
 
     /**
-     * Start a build, and once it is rendering start a second through another service, run
-     * [during], then let the render finish. Returns both builds' results.
+     * #183: the waiting build skips the render, but its viewer is another connection, and the
+     * render's broadcasts went only to the first. It still has to hear the konstruction is CLEAN,
+     * or it stays at NEEDS_EXEC with no geometry: the frontend loads the CLEAN targets' renders
+     * from that info change.
      */
-    private suspend fun buildTwiceWhileRendering(during: suspend () -> Unit) = coroutineScope {
-        val other = KonstructionServiceImpl(
-            config = env.config,
-            workspaceId = "ws1",
-            id = "k1",
-            warehouseWrapper = WarehouseWrapper(),
-            onClose = {}
+    @Test
+    fun aBuildThatWaitedOutARenderTellsItsViewerTheResult() = runBlocking {
+        val other = newService()
+        val listener = FakeKonstructionListener()
+        other.register(listener)
+
+        buildTwiceWhileRendering(other, during = {})
+
+        awaitUntil { listener.taskCompletes.size == 1 }
+        runCatching { awaitUntil { listener.infoChanges.isNotEmpty() } }
+        assertEquals(1, controller.renderCalls, "the second request must not render again")
+        assertEquals(
+            listOf(listOf(CLEAN, CLEAN, CLEAN)),
+            listener.infoChanges.map { info ->
+                listOf(info.dirtyState) + info.targets.map { it.state }
+            },
+            "the second viewer's info change"
         )
+    }
+
+    /**
+     * Start a build, and once it is rendering start a second through [other], run [during],
+     * then let the render finish. Returns both builds' results.
+     */
+    private suspend fun buildTwiceWhileRendering(
+        other: KonstructionServiceImpl = newService(),
+        during: suspend () -> Unit
+    ) = coroutineScope {
         val rendering = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         controller.duringRender = {
@@ -480,6 +496,15 @@ class KonstructionServiceDirtyStateTest {
         finish.complete(Unit)
         running.await()
     }
+
+    /** Another connection's service on the same konstruction, as a second open viewer has. */
+    private fun newService() = KonstructionServiceImpl(
+        config = env.config,
+        workspaceId = "ws1",
+        id = "k1",
+        warehouseWrapper = WarehouseWrapper(),
+        onClose = {}
+    )
 
     private suspend fun assertEditStillNeedsCompile() {
         val info = service.getInfo(Unit)
