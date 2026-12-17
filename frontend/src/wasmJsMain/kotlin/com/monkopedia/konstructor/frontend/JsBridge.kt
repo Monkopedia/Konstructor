@@ -335,8 +335,9 @@ object JsBridge {
         }
 
         // Cache konstruction names — only re-fetches when workspace selection
-        // or connection changes, not on every refresh.
-        val konNamesCache = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+        // or connection changes, not on every refresh. refreshKonstructions
+        // also writes it, or the next refreshTrigger bump republishes the old
+        // list (issue #143).
         scope.launch {
             combine(
                 serviceHolder.connected,
@@ -440,6 +441,7 @@ object JsBridge {
     }
 
     private var refreshTriggerRef: kotlinx.coroutines.flow.MutableStateFlow<Int>? = null
+    private val konNamesCache = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
 
     /**
      * Publish a snapshot after a konstruction-list mutation, without waiting for
@@ -467,12 +469,13 @@ object JsBridge {
             val wsId = spaceListVm.selectedWorkspaceId.value
             if (service != null && wsId != null) {
                 val ws = service.get(wsId)
-                val kons = ws.list()
+                val konNames = ws.list().map { it.name }
+                konNamesCache.value = konNames
                 val snapshot = buildSnapshot(
                     connected = serviceHolder.connected.value,
                     workspaces = spaceListVm.workspaces.value,
                     selectedWsId = wsId,
-                    konNames = kons.map { it.name },
+                    konNames = konNames,
                     settingsVm = settingsVm,
                     konstructionVm = konstructionVm
                 )
