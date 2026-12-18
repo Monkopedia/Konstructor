@@ -32,7 +32,6 @@ class ThreeJsRenderer(private val canvasId: String) {
     private val camera: PerspectiveCamera
     private val controls: OrbitControls
     private val ambientLight: AmbientLight
-    private val directionalLight: DirectionalLight
     private val dynamicDirectionalLights: MutableList<DirectionalLight> = mutableListOf()
 
     /** Map of target name → loaded mesh. */
@@ -51,8 +50,6 @@ class ThreeJsRenderer(private val canvasId: String) {
     private var animationFrameId: Int = 0
     private var disposed = false
 
-    private var viewWidth = 1
-    private var viewHeight = 1
     private var showFps = false
     private var lastFrameTime = 0.0
     private var frameCount = 0
@@ -74,9 +71,7 @@ class ThreeJsRenderer(private val canvasId: String) {
         ambientLight = AmbientLight(0xffffff, 0.5)
         scene.add(ambientLight)
 
-        // Legacy hardcoded directional light (disabled — replaced by settings-driven ones)
-        directionalLight = DirectionalLight(0xffffff, 0.0)
-
+        exposeThreeForTests(renderer, scene)
         startAnimationLoop()
     }
 
@@ -90,23 +85,7 @@ class ThreeJsRenderer(private val canvasId: String) {
     fun resize(width: Int, height: Int) {
         if (disposed) return
         if (width <= 0 || height <= 0) return
-        viewWidth = width
-        viewHeight = height
         renderer.setSize(width, height)
-        camera.aspect = width.toDouble() / height.toDouble()
-        camera.updateProjectionMatrix()
-    }
-
-    fun updateLayout(left: Int, top: Int, width: Int, height: Int) {
-        if (disposed) return
-        if (width <= 0 || height <= 0) return
-
-        viewWidth = width
-        viewHeight = height
-
-        positionCanvas(canvas, left, top, width, height)
-        renderer.setSize(width, height)
-
         camera.aspect = width.toDouble() / height.toDouble()
         camera.updateProjectionMatrix()
     }
@@ -123,10 +102,7 @@ class ThreeJsRenderer(private val canvasId: String) {
         // Remove meshes for targets no longer present
         val toRemove = meshes.keys - targets.keys
         for (name in toRemove) {
-            val mesh = meshes.remove(name)
-            if (mesh != null) {
-                scene.remove(mesh)
-            }
+            meshes.remove(name)?.let(::removeMesh)
             loadedUrls.remove(name)
         }
 
@@ -141,7 +117,7 @@ class ThreeJsRenderer(private val canvasId: String) {
                 }
             } else {
                 // Different (or new) URL — reload
-                meshes.remove(name)?.let { scene.remove(it) }
+                meshes.remove(name)?.let(::removeMesh)
                 loadedUrls[name] = url
                 loadJobs.remove(name)?.cancel()
                 loadJobs[name] = loaderScope.launch {
@@ -208,11 +184,19 @@ class ThreeJsRenderer(private val canvasId: String) {
             job.cancel()
         }
         loadJobs.clear()
-        for ((_, mesh) in meshes) {
-            scene.remove(mesh)
-        }
+        meshes.values.forEach(::removeMesh)
         meshes.clear()
         loadedUrls.clear()
+    }
+
+    /**
+     * three.js does not free a mesh's GPU buffers when it leaves the scene; its
+     * geometry and material must be disposed explicitly.
+     */
+    private fun removeMesh(mesh: Mesh) {
+        scene.remove(mesh)
+        mesh.geometry.dispose()
+        mesh.material.dispose()
     }
 
     fun setShowFps(show: Boolean) {
@@ -281,18 +265,19 @@ class ThreeJsRenderer(private val canvasId: String) {
     }
 
     fun dispose() {
+        // Before setting [disposed]: clearModel() is a no-op once it is set.
+        clearModel()
         disposed = true
         loaderScope.cancel()
-        loadJobs.clear()
         if (animationFrameId != 0) {
             cancelAnimationFrame(animationFrameId)
         }
-        clearModel()
         setShowAxesHelper(false)
         hideFpsOverlay()
         controls.dispose()
         renderer.dispose()
         removeCanvas(canvas)
+        exposeThreeForTests(null, null)
     }
 }
 
