@@ -17,16 +17,33 @@ package com.monkopedia.konstructor.tasks
 
 import com.monkopedia.konstructor.Config
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
 object LibsJar {
+    @Volatile
     private var libsFile: File? = null
+
+    @Volatile
     private var identity: Pair<File, String>? = null
 
-    fun getLibsJar(config: Config): File = libsFile ?: createLibsFile(config).also {
-        libsFile = it
+    /** Where the bundled lib jar is read from; tests stand in a stream they can pace. */
+    internal var openLibResource: () -> InputStream = {
+        LibsJar::class.java.getResourceAsStream("/lib-all.raj")
+            ?: error("lib-all.raj is not bundled")
+    }
+
+    /**
+     * Extracts once per process, under a lock, so a concurrent first caller waits for the
+     * finished jar instead of truncating and rewriting it while another caller hashes it (#181).
+     */
+    fun getLibsJar(config: Config): File = libsFile ?: synchronized(this) {
+        libsFile ?: createLibsFile(config).also { libsFile = it }
     }
 
     /**
@@ -45,15 +62,14 @@ object LibsJar {
         return hex.take(16).also { identity = jar to it }
     }
 
+    /** Writes to a temp file and moves it into place, so `lib.jar` is never seen half-written. */
     private fun createLibsFile(config: Config): File =
         File(config.dataDir, "lib.jar").also { libFile ->
-            if (!libFile.parentFile.exists()) {
-                libFile.parentFile.mkdirs()
+            libFile.parentFile.mkdirs()
+            val temp = File.createTempFile("lib", ".jar.tmp", libFile.parentFile)
+            temp.outputStream().use { output ->
+                openLibResource().use { it.copyTo(output) }
             }
-            libFile.outputStream().use { output ->
-                this::class.java.getResourceAsStream("/lib-all.raj").use {
-                    it.copyTo(output)
-                }
-            }
+            Files.move(temp.toPath(), libFile.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
         }
 }
