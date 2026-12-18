@@ -94,7 +94,10 @@ open external class BufferGeometry : JsAny {
 external class Mesh(
     geometry: BufferGeometry = definedExternally,
     material: Material = definedExternally
-) : Object3D
+) : Object3D {
+    val geometry: BufferGeometry
+    val material: Material
+}
 
 external class WebGLRenderer(params: JsAny = definedExternally) : JsAny {
     val domElement: JsAny

@@ -17,15 +17,6 @@ package com.monkopedia.konstructor.frontend.threejs
 
 import kotlin.js.JsAny
 
-@JsFun("() => ({ antialias: true })")
-external fun createRendererParams(): JsAny
-
-@JsFun("() => window.innerWidth")
-external fun getWindowWidth(): Int
-
-@JsFun("() => window.innerHeight")
-external fun getWindowHeight(): Int
-
 @JsFun("() => window.devicePixelRatio || 1.0")
 external fun getDevicePixelRatio(): Double
 
@@ -34,9 +25,6 @@ external fun requestAnimationFrame(callback: (Double) -> Unit): Int
 
 @JsFun("(id) => window.cancelAnimationFrame(id)")
 external fun cancelAnimationFrame(id: Int)
-
-@JsFun("(id) => document.getElementById(id)")
-external fun getElementById(id: String): JsAny?
 
 @JsFun(
     """(id) => {
@@ -60,17 +48,6 @@ external fun getElementById(id: String): JsAny?
 external fun getOrCreateCanvas(id: String): JsAny
 
 @JsFun(
-    """(canvas, left, top, width, height) => {
-    canvas.style.position = 'absolute';
-    canvas.style.left = left + 'px';
-    canvas.style.top = top + 'px';
-    canvas.style.width = width + 'px';
-    canvas.style.height = height + 'px';
-}"""
-)
-external fun positionCanvas(canvas: JsAny, left: Int, top: Int, width: Int, height: Int)
-
-@JsFun(
     """(canvas) => {
     if (canvas && canvas.parentNode) {
         canvas.parentNode.removeChild(canvas);
@@ -81,21 +58,6 @@ external fun removeCanvas(canvas: JsAny)
 
 @JsFun("(canvas) => ({ canvas: canvas, antialias: true, alpha: true })")
 external fun createRendererParamsWithCanvas(canvas: JsAny): JsAny
-
-@JsFun("(el) => el.getBoundingClientRect().width")
-external fun getElementWidth(el: JsAny): Double
-
-@JsFun("(el) => el.getBoundingClientRect().height")
-external fun getElementHeight(el: JsAny): Double
-
-@JsFun("(el) => el.getBoundingClientRect().left")
-external fun getElementLeft(el: JsAny): Double
-
-@JsFun("(el) => el.getBoundingClientRect().top")
-external fun getElementTop(el: JsAny): Double
-
-@JsFun("() => ({ color: 0xff5722, specular: 0x111111, shininess: 200 })")
-external fun createPhongMaterialParams(): JsAny
 
 @JsFun("(color) => ({ color: color, specular: 0x111111, shininess: 200 })")
 external fun createPhongMaterialParamsWithColor(color: Int): JsAny
@@ -143,22 +105,6 @@ external fun getContainerHeight(id: String): Int
 )
 external fun observeElementSize(id: String, onResize: (Int, Int) -> Unit): () -> Unit
 
-// Global Ctrl+S interceptor — installed once at startup, calls globalThis.__konstructor_save
-@JsFun(
-    """() => {
-    document.addEventListener('keydown', function(e) {
-        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-            e.preventDefault();
-            e.stopPropagation();
-            console.log('[save-interceptor] Ctrl+S caught, callback=' +
-                (typeof globalThis.__konstructor_save));
-            if (globalThis.__konstructor_save) globalThis.__konstructor_save();
-        }
-    }, true);
-}"""
-)
-external fun installCtrlSListener()
-
 // FPS overlay — simple DOM element in #gl-pane
 @JsFun(
     """(fps) => {
@@ -185,11 +131,18 @@ external fun updateFpsOverlay(fps: Int)
 )
 external fun hideFpsOverlay()
 
-@JsFun("(cb) => { globalThis.__konstructor_save = cb; }")
-external fun setGlobalSaveCallback(callback: () -> Unit)
-
-@JsFun("() => { globalThis.__konstructor_save = null; }")
-external fun clearGlobalSaveCallback()
+/**
+ * e2e observation hook: publishes the live renderer and scene as
+ * `globalThis.__konstructor_three` (or clears it when both are null) so
+ * Playwright tests can read `renderer.info.memory` and watch meshes' GPU
+ * resources get disposed. Compose renders to a canvas, so there is no DOM to
+ * observe instead.
+ */
+@JsFun(
+    "(renderer, scene) => { globalThis.__konstructor_three = " +
+        "renderer ? { renderer: renderer, scene: scene } : null; }"
+)
+external fun exposeThreeForTests(renderer: WebGLRenderer?, scene: Scene?)
 
 // Swap the flex order of gl-pane and compose-pane for "show code on left"
 @JsFun(
