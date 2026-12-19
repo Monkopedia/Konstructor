@@ -18,9 +18,12 @@ package com.monkopedia.konstructor.tasks
 import com.monkopedia.kcsg.KcsgScript
 import com.monkopedia.konstructor.common.MessageImportance.ERROR
 import com.monkopedia.konstructor.common.MessageImportance.WARNING
+import com.monkopedia.konstructor.testutil.recordFailures
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 class CompileTaskParseErrorsTest {
 
@@ -31,6 +34,27 @@ class CompileTaskParseErrorsTest {
         val output = ""
         val result = CompileTask.parseErrors(output)
         assertTrue(result.isEmpty())
+    }
+
+    /**
+     * konstructor#131: every compile's stderr ends in a newline (or is empty), and each of
+     * those used to log an empty ERROR line. The sentinel is logged through the same path
+     * last, so seeing it shows the recorder was listening for the blank lines too.
+     */
+    @Test
+    fun testBlankLinesAreNotLoggedAsErrors() = runBlocking {
+        val sentinel = "parse-errors-sentinel-131"
+        val recorder = recordFailures {
+            CompileTask.parseErrors("", isError = true)
+            CompileTask.parseErrors("first\n\n", isError = true)
+            CompileTask.parseErrors("$sentinel\n", isError = true)
+            assertTrue(awaitErrorLog(sentinel), "the recorder never saw the sentinel")
+            delay(500)
+        }
+        assertTrue(
+            recorder.errorLogs.none { it.isBlank() },
+            "blank ERROR lines logged: ${recorder.errorLogs.map { "'$it'" }}"
+        )
     }
 
     @Test
