@@ -29,9 +29,9 @@ class KonstructorManager private constructor(private val config: Config) {
     //
     // Controller identity is load-bearing precisely because those Mutexes are per-instance
     // fields, so this cache must not evict: adding an eviction policy here reintroduces the
-    // same defect. Nothing is scoped to a controller's lifecycle (there is no close/shutdown
-    // on KonstructionController), so retaining one per konstruction for the process lifetime
-    // is the accepted cost. Matches the strong per-Config caches in PathController and
+    // same defect. Nothing is scoped to a controller's lifecycle (nothing calls
+    // KonstructionController.close), so retaining one per konstruction for the process
+    // lifetime is the accepted cost. Matches the strong per-Config caches in PathController and
     // ScriptManager.
     //
     // Mutation is confined to controllerFor below, entirely under `synchronized(controllers)`,
