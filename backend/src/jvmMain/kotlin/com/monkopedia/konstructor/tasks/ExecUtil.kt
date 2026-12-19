@@ -58,15 +58,34 @@ object ExecUtil {
             command
         )
         val proc = rt.exec(commands)
-        // Both pipes have to be drained while the child is still running. Once either one
-        // fills the OS pipe buffer (65536 bytes on Linux) the child blocks in write() and
-        // never exits, so waiting first deadlocks for anything but a quiet command
-        // (konstructor#125). ExecProcess below pumps its stderr for the same reason.
-        val stdOut = proc.inputStream.drainAsync("stdout")
-        val stdErr = proc.errorStream.drainAsync("stderr")
-        return ExecResult(stdOut.get(), stdErr.get(), proc.waitFor()).also {
-            hauler.debug("Done executing: $command (${it.returnCode})")
+        try {
+            // Both pipes have to be drained while the child is still running. Once either one
+            // fills the OS pipe buffer (65536 bytes on Linux) the child blocks in write() and
+            // never exits, so waiting first deadlocks for anything but a quiet command
+            // (konstructor#125). ExecProcess below pumps its stderr for the same reason.
+            val stdOut = proc.inputStream.drainAsync("stdout")
+            val stdErr = proc.errorStream.drainAsync("stderr")
+            return ExecResult(stdOut.get(), stdErr.get(), proc.waitFor()).also {
+                hauler.debug("Done executing: $command (${it.returnCode})")
+            }
+        } finally {
+            // Reached with the child still running only on an abnormal exit: a failed drain,
+            // or — the usual case — CompileTask's coroutine being cancelled, which
+            // runInterruptible delivers as an interrupt mid-wait. Nothing else holds the
+            // process, so leaving it here leaks a running kotlinc (konstructor#131).
+            if (proc.isAlive) proc.destroyTree()
         }
+    }
+
+    /**
+     * Kills this process and everything it forked. The commands here run under `bash -c`,
+     * and launchers like `kotlin`/`kotlinc` fork further JVMs, so [Process.destroyForcibly]
+     * alone kills only the top bash and leaves the real work running. Descendants go before
+     * the root so newly-forked children can't be reparented away mid-teardown.
+     */
+    private fun Process.destroyTree() {
+        runCatching { toHandle().descendants().forEach { it.destroyForcibly() } }
+        destroyForcibly()
     }
 
     private fun InputStream.drainAsync(name: String): FutureTask<String> =
@@ -167,12 +186,8 @@ object ExecUtil {
             // stdout pipe open, and the host's ksrpc receive loop never sees EOF — so any
             // in-flight call() hangs indefinitely even though proc.waitFor() (the direct child)
             // has already returned. Kill the whole descendant tree so the pipe actually closes
-            // and ksrpc#200's connection-death wakeup can fire. Destroy descendants before the
-            // root so newly-forked children can't be reparented away mid-teardown.
-            runCatching {
-                proc.toHandle().descendants().forEach { it.destroyForcibly() }
-            }
-            proc.destroyForcibly()
+            // and ksrpc#200's connection-death wakeup can fire.
+            proc.destroyTree()
         }
     }
 
