@@ -41,6 +41,7 @@ import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
@@ -143,5 +144,27 @@ class KonstructionControllerImplTest {
         assertEquals(DirtyState.NEEDS_COMPILE, persisted.dirtyState, "The pending save was dropped")
         saveThread.join(5_000)
         assertFalse(saveThread.isAlive, "close() left the save thread running")
+    }
+
+    /**
+     * A caller that gives up on close() still gets the thread released. The save is parked on
+     * contentFileLock for longer than the caller waits, so the timeout cancels the wait for it.
+     */
+    @Test
+    fun closeReleasesTheSaveThreadWhenTheCallerTimesOut() = runBlocking {
+        val saveDispatcher = newSingleThreadContext("KonstructionControllerImplTest.save")
+        val saveThread = withContext(saveDispatcher) { Thread.currentThread() }
+        val controller = KonstructionControllerImpl(env.config, "ws1", "k1", saveDispatcher)
+        val content = ByteChannel()
+        val writing = launch(start = CoroutineStart.UNDISPATCHED) { controller.write(content) }
+        controller.info = controller.info.copy(dirtyState = DirtyState.NEEDS_COMPILE)
+
+        val closed = withTimeoutOrNull(200) { controller.close() }
+        content.close()
+        withTimeout(5_000) { writing.join() }
+
+        assertEquals(null, closed, "close() should have waited on the parked save and timed out")
+        saveThread.join(5_000)
+        assertFalse(saveThread.isAlive, "A timed-out close() left the save thread running")
     }
 }
