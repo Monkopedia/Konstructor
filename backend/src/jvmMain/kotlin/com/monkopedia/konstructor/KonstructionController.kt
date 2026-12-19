@@ -18,9 +18,11 @@
 package com.monkopedia.konstructor
 
 import com.monkopedia.hauler.CallSign
+import com.monkopedia.hauler.asAsync
 import com.monkopedia.hauler.debug
 import com.monkopedia.hauler.error
 import com.monkopedia.hauler.hauler
+import com.monkopedia.hauler.warn
 import com.monkopedia.kcsg.KcsgScript
 import com.monkopedia.konstructor.common.DirtyState.COMPILE_FAILED
 import com.monkopedia.konstructor.common.DirtyState.NEEDS_COMPILE
@@ -34,12 +36,15 @@ import com.monkopedia.konstructor.tasks.ExecuteTask
 import com.monkopedia.konstructor.tasks.LibsJar
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.jvm.javaio.copyTo
+import java.io.Closeable
 import java.io.File
 import java.io.InputStream
-import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.sync.Mutex
@@ -131,6 +136,19 @@ interface KonstructionController {
     /** The result of the last [render]; only valid when [hasRenderResult] is true. */
     suspend fun lastRenderResult(): TaskResult
     suspend fun renderFile(target: String): File?
+
+    /**
+     * Wait for the info saves already launched to land, then release the thread they run on.
+     * Terminal: info assigned afterwards is not persisted.
+     *
+     * The wait lasts as long as a save is blocked on the content lock, e.g. by a compile; any
+     * timeout is the caller's. On timeout or cancellation the pending saves may be dropped,
+     * but the thread is still released.
+     *
+     * Nothing calls this: controllers are cached for the process lifetime (#126), and a
+     * controller outlives a delete. It exists so that release is possible (#134).
+     */
+    suspend fun close()
 }
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -138,9 +156,13 @@ class KonstructionControllerImpl(
     private val config: Config,
     private val workspaceId: String,
     private val id: String,
-    private val saveContext: CoroutineContext = newSingleThreadContext("KonstructionController")
+    private val saveDispatcher: CoroutineDispatcher =
+        newSingleThreadContext("KonstructionController")
 ) : KonstructionController {
     private val hauler = hauler()
+    private val asyncHauler by lazy { hauler.asAsync(GlobalScope) }
+    private val saveJob = SupervisorJob()
+    private val saves = CoroutineScope(saveDispatcher + saveJob)
 
     // From the ids alone: every service call evaluates this before its body, so reading the
     // name out of info.json here made an unreadable file break even close() and fetch() (#155).
@@ -167,7 +189,11 @@ class KonstructionControllerImpl(
             // that window read the stale state, skipped render() and reported a render that
             // never happened (#122).
             infoImpl = value
-            GlobalScope.launch(saveContext + callSign) {
+            if (!saveJob.isActive) {
+                asyncHauler.warn("Info for $workspaceId/$id set after close(), not persisted")
+                return
+            }
+            saves.launch(callSign) {
                 runCatching {
                     contentFileLock.withLock {
                         // Atomic: this is the SAME file WorkspaceImpl.list() decodes, and
@@ -182,6 +208,17 @@ class KonstructionControllerImpl(
     override val scriptLock: Mutex = Mutex()
     override val editLock: Mutex = Mutex()
     override val renderLock: Mutex = Mutex()
+
+    override suspend fun close() {
+        // Joined before the dispatcher closes: a save parked on contentFileLock leaves the
+        // thread idle, and its resume would then be rejected and the save dropped.
+        saveJob.complete()
+        try {
+            saveJob.join()
+        } finally {
+            (saveDispatcher as? Closeable)?.close()
+        }
+    }
 
     override suspend fun compile() {
         contentFileLock.withLock {

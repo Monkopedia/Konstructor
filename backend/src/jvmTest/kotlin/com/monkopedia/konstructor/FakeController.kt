@@ -138,6 +138,8 @@ internal class FakeController(
 
     override suspend fun lastCompileResult(): TaskResult = compileResult ?: error("no compile")
 
+    override suspend fun close() = Unit
+
     private fun unsupported(name: String): Nothing =
         throw UnsupportedOperationException("$name is not part of the paths under test")
 }
