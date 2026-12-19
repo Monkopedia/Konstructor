@@ -42,7 +42,7 @@ class ExecUtilPipeBufferTest {
 
     @Test
     fun testOutputBelowPipeBufferIsReturned() {
-        assertTrue(belowFitsPipe, "$BELOW_PIPE_BUFFER bytes no longer fit an undrained pipe")
+        assertBelowFitsPipe()
         val result = executeWithin(TIMEOUT_MS, emit(BELOW_PIPE_BUFFER, toStdErr = false))
         assertEquals(BELOW_PIPE_BUFFER, result.stdOut.length)
         assertEquals("", result.stdErr)
@@ -87,12 +87,25 @@ class ExecUtilPipeBufferTest {
         private val belowFitsPipe by lazy { fitsUndrainedPipe(BELOW_PIPE_BUFFER) }
         private val aboveFitsPipe by lazy { fitsUndrainedPipe(ABOVE_PIPE_BUFFER) }
 
-        private fun assertAboveOverflowsPipe() = assertFalse(
-            aboveFitsPipe,
-            "$ABOVE_PIPE_BUFFER bytes fit an undrained pipe on this host, so this test " +
-                "cannot tell a drained executeAndWait from a deadlocking one; raise " +
-                "ABOVE_PIPE_BUFFER past the pipe capacity"
-        )
+        private fun assertBelowFitsPipe() =
+            assertTrue(belowFitsPipe, "$BELOW_PIPE_BUFFER bytes no longer fit an undrained pipe")
+
+        /**
+         * The probe reads "still running after [PIPE_PROBE_MS]" as "blocked on a full pipe",
+         * which is also what a probe that was merely slow looks like. So the overflow verdict
+         * only counts alongside the same probe seeing [BELOW_PIPE_BUFFER] exit in time, and
+         * each above test checks both itself rather than relying on the below test also
+         * running.
+         */
+        private fun assertAboveOverflowsPipe() {
+            assertBelowFitsPipe()
+            assertFalse(
+                aboveFitsPipe,
+                "$ABOVE_PIPE_BUFFER bytes fit an undrained pipe on this host, so this test " +
+                    "cannot tell a drained executeAndWait from a deadlocking one; raise " +
+                    "ABOVE_PIPE_BUFFER past the pipe capacity"
+            )
+        }
 
         /**
          * Whether a child writing [bytes] into a stdout pipe that nobody reads can exit:

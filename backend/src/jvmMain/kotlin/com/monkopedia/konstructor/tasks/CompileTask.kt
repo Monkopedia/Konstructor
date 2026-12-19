@@ -72,7 +72,10 @@ class CompileTask(private val config: Config, private val input: File, private v
         private val footerLines = KcsgScript.FOOTER.split("\n").size
 
         fun parseErrors(output: String, isError: Boolean = false): List<TaskMessage> =
-            output.lineSequence().onEach {
+            // Blank lines never parse as messages, and logging them put an empty ERROR line
+            // in the log on every compile: lineSequence() yields a trailing "" for output
+            // ending in a newline, which is all of it (konstructor#131).
+            output.lineSequence().filter { it.isNotBlank() }.onEach {
                 if (isError) {
                     hauler.error(it)
                 } else {
