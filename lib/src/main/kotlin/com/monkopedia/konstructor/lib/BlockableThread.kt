@@ -16,11 +16,11 @@
 package com.monkopedia.konstructor.lib
 
 import java.io.Closeable
-import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 
@@ -28,10 +28,27 @@ internal class BlockableThread(label: String) : Closeable {
     private val threadLocal = ThreadLocal.withInitial { false }
 
     @OptIn(DelicateCoroutinesApi::class)
-    val dispatcher = newSingleThreadContext(label).also {
+    private val executorDispatcher = newSingleThreadContext(label).also {
         it.executor.execute {
             threadLocal.set(true)
         }
+    }
+
+    /**
+     * Dispatches onto this thread, refusing any coroutine started from inside
+     * [blockForSuspension]: the thread is parked until that block returns, so such a
+     * coroutine could never run and the caller would deadlock.
+     */
+    val dispatcher: CoroutineDispatcher = object : CoroutineDispatcher() {
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean {
+            check(context[BlockingElement]?.thread !== this@BlockableThread) {
+                "Cannot return to source dispatcher while blocking ${this@BlockableThread}"
+            }
+            return true
+        }
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) =
+            executorDispatcher.dispatch(context, block)
     }
 
     /**
@@ -42,29 +59,15 @@ internal class BlockableThread(label: String) : Closeable {
         if (!threadLocal.get()) {
             throw IllegalStateException("Can only block when on thread of this BlockableThread")
         }
-        return runBlocking(ContextElement(this) + Dispatchers.IO) {
+        return runBlocking(BlockingElement(this) + Dispatchers.IO) {
             exec()
         }
     }
 
-    override fun close() = this.dispatcher.close()
+    override fun close() = executorDispatcher.close()
 
-    private class ContextElement(val thread: BlockableThread) : ThreadContextElement<Unit> {
-        override val key: Key
-            get() = Key
-
-        object Key : CoroutineContext.Key<ContextElement>
-
-        override fun restoreThreadContext(context: CoroutineContext, oldState: Unit) = Unit
-
-        override fun updateThreadContext(context: CoroutineContext) {
-            if (context[ContinuationInterceptor.Key] === thread.dispatcher ||
-                thread.threadLocal.get()
-            ) {
-                throw IllegalStateException(
-                    "Cannot return to source dispatcher while blocking $thread"
-                )
-            }
-        }
+    private class BlockingElement(val thread: BlockableThread) :
+        AbstractCoroutineContextElement(BlockingElement) {
+        companion object Key : CoroutineContext.Key<BlockingElement>
     }
 }
