@@ -28,6 +28,7 @@ import org.slf4j.event.Level.INFO
 import org.slf4j.event.Level.TRACE
 import org.slf4j.event.Level.WARN
 import org.slf4j.helpers.LegacyAbstractLogger
+import org.slf4j.helpers.MessageFormatter
 
 class HaulerLogger internal constructor(name: String?, scope: CoroutineScope) :
     LegacyAbstractLogger() {
@@ -52,6 +53,15 @@ class HaulerLogger internal constructor(name: String?, scope: CoroutineScope) :
         arguments: Array<Any>?,
         throwable: Throwable?
     ) {
+        // AbstractLogger splits a trailing Throwable off only on its 2-arg and varargs
+        // paths; the 1-arg paths pass it as an argument. Apply SLF4J's convention here,
+        // but only when no throwable was split off, or a placeholder argument is lost.
+        val exception = throwable ?: MessageFormatter.getThrowableCandidate(arguments)
+        val args = if (throwable == null && exception != null) {
+            MessageFormatter.trimmedCopy(arguments)
+        } else {
+            arguments
+        }
         hauler.emit(
             Box(
                 when (level) {
@@ -62,12 +72,9 @@ class HaulerLogger internal constructor(name: String?, scope: CoroutineScope) :
                     TRACE -> HaulerLevel.TRACE
                 },
                 "",
-                (
-                    arguments?.let { messagePattern.format(*arguments) }
-                        ?: messagePattern
-                    ) +
+                MessageFormatter.basicArrayFormat(messagePattern, args) +
                     (
-                        throwable?.let { t ->
+                        exception?.let { t ->
                             "\n${t.stackTraceToString()}"
                         } ?: ""
                         ),
