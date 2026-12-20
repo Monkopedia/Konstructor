@@ -28,6 +28,7 @@ import org.slf4j.event.Level.INFO
 import org.slf4j.event.Level.TRACE
 import org.slf4j.event.Level.WARN
 import org.slf4j.helpers.LegacyAbstractLogger
+import org.slf4j.helpers.MessageFormatter
 
 class HaulerLogger internal constructor(name: String?, scope: CoroutineScope) :
     LegacyAbstractLogger() {
@@ -62,10 +63,8 @@ class HaulerLogger internal constructor(name: String?, scope: CoroutineScope) :
                     TRACE -> HaulerLevel.TRACE
                 },
                 "",
-                (
-                    arguments?.let { messagePattern.format(*arguments) }
-                        ?: messagePattern
-                    ) +
+                // AbstractLogger has already split a trailing Throwable into [throwable].
+                MessageFormatter.basicArrayFormat(messagePattern, arguments) +
                     (
                         throwable?.let { t ->
                             "\n${t.stackTraceToString()}"
