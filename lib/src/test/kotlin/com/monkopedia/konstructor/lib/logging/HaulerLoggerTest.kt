@@ -75,6 +75,33 @@ class HaulerLoggerTest {
     }
 
     @Test
+    fun aThrowableTypedAsAnyThroughTheOneArgumentOverloadIsTheException() {
+        // info(String, Object): SLF4J hands the Throwable over as an argument here.
+        val e: Any = IllegalStateException("boom")
+        val lines = logged { info("saw {}", e) }.lines()
+        assertEquals("saw {}", lines.first())
+        assertEquals("java.lang.IllegalStateException: boom", lines[1])
+    }
+
+    @Test
+    fun aThrowableTypedAsAnyThroughTheMarkerOneArgumentOverloadIsTheException() {
+        val marker = BasicMarkerFactory().getMarker("m")
+        val e: Any = IllegalStateException("boom")
+        val lines = logged { error(marker, "saw {}", e) }.lines()
+        assertEquals("saw {}", lines.first())
+        assertEquals("java.lang.IllegalStateException: boom", lines[1])
+    }
+
+    @Test
+    fun twoThrowablesFillThePlaceholderAndKeepTheLastAsTheException() {
+        val lines = logged {
+            warn("{} then", IllegalStateException("first"), IllegalStateException("second"))
+        }.lines()
+        assertEquals("java.lang.IllegalStateException: first then", lines.first())
+        assertEquals("java.lang.IllegalStateException: second", lines[1])
+    }
+
+    @Test
     fun anEscapedPlaceholderIsLiteral() {
         assertEquals("literal {} then v", logged { info("literal \\{} then {}", "v") })
     }
@@ -87,6 +114,11 @@ class HaulerLoggerTest {
     @Test
     fun missingArgumentsLeaveThePlaceholder() {
         assertEquals("x and {}", logged { info("{} and {}", "x") })
+    }
+
+    @Test
+    fun extraArgumentsAreIgnored() {
+        assertEquals("1", logged { info("{}", 1, 2) })
     }
 
     @Test
