@@ -21,7 +21,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -74,5 +77,40 @@ class BlockableThreadTest {
             }
         }
         assertEquals("from host", e.message)
+    }
+
+    @Test
+    fun reenteringTheDispatcherWhileBlockedFailsInsteadOfHanging() {
+        // The blocked thread can never run the re-entered block, so before #179 this
+        // deadlocked. Run it on a side thread so a regression fails here rather than
+        // hanging the whole suite.
+        var outcome: Result<String>? = null
+        val caller = Thread {
+            outcome = runCatching {
+                runBlocking {
+                    withContext(thread.dispatcher) {
+                        thread.blockForSuspension {
+                            withContext(thread.dispatcher) { "re-entered" }
+                        }
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+            join(5_000)
+        }
+        assertFalse(caller.isAlive, "re-entering the dispatcher hung > 5s")
+        val e = assertIs<IllegalStateException>(outcome?.exceptionOrNull())
+        assertTrue(
+            e.message!!.startsWith("Cannot return to source dispatcher while blocking"),
+            e.message
+        )
+
+        // The refusal must not wedge the thread for later, legitimate calls.
+        val result = runBlocking {
+            withContext(thread.dispatcher) { thread.blockForSuspension { "still usable" } }
+        }
+        assertEquals("still usable", result)
     }
 }
