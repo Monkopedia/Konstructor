@@ -56,8 +56,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Self-heal-after-crash guard for [BridgeLanguageServer] (#54), exercised WITHOUT a real
@@ -99,8 +101,18 @@ class BridgeLanguageServerReconnectTest {
             .set(LibsJar, fakeLib)
     }
 
+    /** PIDs of [hangsFromThirdLaunch] engines, so a failing test cannot leak them (#158). */
+    private val pidLog get() = env.tempDir.resolve("pids.txt")
+
     @AfterTest
     fun tearDown() {
+        if (pidLog.exists()) {
+            pidLog.readLines().mapNotNull { it.trim().toLongOrNull() }.forEach { pid ->
+                ProcessHandle.of(pid)
+                    .filter { it.info().command().orElse("").endsWith("/sleep") }
+                    .ifPresent { it.destroyForcibly() }
+            }
+        }
         env.close()
     }
 
@@ -181,7 +193,7 @@ class BridgeLanguageServerReconnectTest {
         config: Config,
         workspaceId: String,
         konstructionId: String,
-        private val engines: () -> FakeEngine?
+        private val engines: suspend () -> FakeEngine?
     ) : BridgeLanguageServer(
         config,
         workspaceId,
@@ -194,7 +206,10 @@ class BridgeLanguageServerReconnectTest {
          * Mirrors [KotlinLspProcess.connect]: acquiring an engine INCLUDES driving it through
          * `initialize`, so the seam hands back a session only for an engine that answered.
          */
-        override suspend fun connectEngine(params: InitializeParams): EngineSession? {
+        override suspend fun connectEngine(
+            params: InitializeParams,
+            queue: Boolean
+        ): EngineSession? {
             val engine = engines() ?: return null
             handedOut.add(engine)
             // ...including the swallow: a handshake that throws (or never answers) means the
@@ -536,7 +551,115 @@ class BridgeLanguageServerReconnectTest {
         )
     }
 
+    @Test
+    fun `a request while an inert reconnect is in flight takes its fallback at once`() =
+        runBlocking {
+            seedContent("val a = 1\n")
+            val attempts = AtomicInteger()
+            val attemptStarted = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val bridge = FakeEngineBridge(env.config, workspaceId, konstructionId) {
+                // The first call is initialize, which finds no engine; the next one is the inert
+                // reconnect, which parks until the test lets it go.
+                if (attempts.getAndIncrement() > 0) {
+                    attemptStarted.complete(Unit)
+                    release.await()
+                }
+                null
+            }
+            bridge.initialize(initParams())
+            bridge.initialized(InitializedParams())
+
+            val slow = async(Dispatchers.IO) { bridge.textDocumentCompletion(completionAt()) }
+            withTimeout(10.seconds) { attemptStarted.await() }
+            // The reconnect is parked for as long as this test likes, so a request that queued
+            // behind it would never return: only one that skips the queue answers in time.
+            val answered = withTimeoutOrNull(NO_QUEUE_BOUND) {
+                bridge.textDocumentHover(hoverAt())
+                true
+            }
+            release.complete(Unit)
+
+            assertEquals(true, answered, "a request mid-reconnect must not queue behind it")
+            assertNull(slow.await(), "the parked reconnect found no engine")
+            assertEquals(2, attempts.get(), "the queued-out request made no attempt of its own")
+            bridge.close()
+        }
+
+    /**
+     * A launcher whose first two launches exit like an expired build and whose later ones stay up
+     * without ever answering, the hung-engine shape of #109. `exec` so the process the bridge
+     * kills IS the sleep.
+     */
+    private fun hangsFromThirdLaunch(launchLog: File): File =
+        env.tempDir.resolve("hanging-intellij-server").apply {
+            writeText(
+                """
+                #!/bin/bash
+                echo launch >> "${launchLog.absolutePath}"
+                if [ "${'$'}(wc -l < "${launchLog.absolutePath}")" -lt 3 ]; then
+                  echo "This build of intellij-server has expired" >&2
+                  exit 1
+                fi
+                echo ${'$'}${'$'} >> "${pidLog.absolutePath}"
+                exec sleep 600
+                """.trimIndent()
+            )
+            setExecutable(true)
+        }
+
+    @Test
+    fun `an inert editor does not wait on another editor's handshake with a hung engine`() =
+        runBlocking {
+            seedContent("val a = 1\n")
+            val launchLog = env.tempDir.resolve("launches.txt")
+            val config = Config(
+                env.tempDir,
+                kotlinLspBinary = hangsFromThirdLaunch(launchLog),
+                kotlinLspCallTimeout = 3.seconds
+            )
+            // Two editors on the one shared engine, as in production.
+            val engine = KotlinLspProcess(config)
+            fun editor() = BridgeLanguageServer(
+                config,
+                workspaceId,
+                konstructionId,
+                object : DefaultLanguageClient() {},
+                engine
+            )
+            val first = editor()
+            val second = editor()
+            first.initialize(initParams())
+            second.initialize(initParams())
+            assertEquals(2, launchLog.lineCount(), "both editors started inert")
+
+            // A cursor move in the first editor spawns the hung engine and holds the engine lock
+            // while its handshake runs out the deadline.
+            val stuck = async(Dispatchers.IO) { first.textDocumentHover(hoverAt()) }
+            withTimeout(10.seconds) {
+                while (launchLog.lineCount() < 3) delay(10)
+            }
+
+            // The second editor must take its fallback now, not after that deadline.
+            val answered = withTimeoutOrNull(NO_QUEUE_BOUND) {
+                second.textDocumentHover(hoverAt())
+                true
+            }
+            assertNull(stuck.await(), "the hung engine never answered")
+            assertEquals(
+                true,
+                answered,
+                "an inert editor must not queue behind another editor's handshake"
+            )
+            first.close()
+            second.close()
+            engine.shutdown()
+        }
+
     private companion object {
         const val BURST = 20
+
+        /** Well under any handshake deadline, and generous enough for a loaded CI machine. */
+        val NO_QUEUE_BOUND = 1.seconds
     }
 }

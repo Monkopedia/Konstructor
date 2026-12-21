@@ -287,10 +287,12 @@ open class BridgeLanguageServer(
      * handing back a session, which is what makes reconnect self-healing. Returns `null` when the
      * engine is unavailable, which now includes an engine that stays up but never answers the
      * handshake (#109). `open` so tests can substitute a fake engine (no real subprocess) to
-     * exercise the crash→respawn transition.
+     * exercise the crash→respawn transition. [queue] as in [KotlinLspProcess.connect].
      */
-    protected open suspend fun connectEngine(params: InitializeParams): EngineSession? =
-        engine.connect(Forwarder(), params)
+    protected open suspend fun connectEngine(
+        params: InitializeParams,
+        queue: Boolean = true
+    ): EngineSession? = engine.connect(Forwarder(), params, queue)
 
     override suspend fun initialize(params: InitializeParams): InitializeResult {
         // Stash the editor's params so a post-crash [reconnect] can replay the identical
@@ -604,6 +606,9 @@ open class BridgeLanguageServer(
      * Single-flight WITHOUT queueing: an inert bridge reaches this from every hover and keystroke,
      * so if an attempt is already in flight the caller takes its fallback rather than lining up a
      * handshake of its own behind it. A burst therefore costs one attempt, not one per request.
+     * The same holds across editors (#175): if another editor's connect is in flight on the shared
+     * engine, which against a hung engine lasts a whole handshake deadline, the caller takes its
+     * fallback too.
      * Each attempt goes through [KotlinLspProcess.connect], which bounds the actual spawns and
      * refuses cheaply while a bound holds. Deliberately silent when the engine is still
      * unavailable: [KotlinLspProcess] already logs every spawn failure and cooldown, and a line
@@ -634,7 +639,8 @@ open class BridgeLanguageServer(
             // connectEngine respawns the subprocess if it died, replays the identical engine
             // handshake, and returns a fresh stub wired to a new Forwarder for THIS bridge's
             // session — or null if the respawned engine is still not usable.
-            val session = connectEngine(engineParams(params))
+            // Inert (no [dead]): don't queue behind a connect already in flight, as above.
+            val session = connectEngine(engineParams(params), queue = dead != null)
             if (session == null) {
                 if (dead != null) {
                     hauler.error("kotlin-lsp reconnect failed to respawn; bridge stays inert")
