@@ -72,6 +72,12 @@ internal class FakeController(
      */
     var duringRead: suspend () -> Unit = {}
 
+    /**
+     * Run inside `write`, after the source is written, so a test can hold an edit open between
+     * its write and `set()` marking it NEEDS_COMPILE.
+     */
+    var duringWrite: suspend () -> Unit = {}
+
     /** The konstruction's source, as `read`/`write` see it. */
     var content: String = ""
 
@@ -126,6 +132,7 @@ internal class FakeController(
 
     override suspend fun write(content: String) {
         this.content = content
+        duringWrite()
     }
 
     override suspend fun write(content: ByteReadChannel) = unsupported("write")

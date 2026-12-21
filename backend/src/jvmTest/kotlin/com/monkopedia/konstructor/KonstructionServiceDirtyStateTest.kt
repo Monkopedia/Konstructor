@@ -34,6 +34,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -380,6 +381,39 @@ class KonstructionServiceDirtyStateTest {
         }
 
         assertEquals(1, controller.renderCalls, "the render has to have been attempted")
+        assertEditStillNeedsCompile()
+    }
+
+    /**
+     * #187/#192: `konstruct()` snapshots the source and the state together under `editLock`.
+     * An edit that `set()` has written but not yet marked NEEDS_COMPILE must hold the snapshot
+     * off; taken apart from that lock, the snapshot is already the edited source with the state
+     * still NEEDS_EXEC, so the render runs and its record puts CLEAN over the edit.
+     */
+    @Test
+    fun konstructCannotSnapshotAnEditSetHasNotMarkedYet() = runBlocking {
+        controller.content = "original"
+        coroutineScope {
+            val written = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            controller.duringWrite = {
+                controller.duringWrite = {}
+                written.complete(Unit)
+                finish.await()
+            }
+            val edit = async { service.set("edited") }
+            withTimeout(5_000) { written.await() }
+            val build = async(start = CoroutineStart.UNDISPATCHED) { service.konstruct("good") }
+            assertTrue(
+                controller.renderLock.isLocked && !build.isCompleted,
+                "the build has to be inside konstruct(), waiting on the edit"
+            )
+            finish.complete(Unit)
+            edit.await()
+            build.await()
+        }
+
+        assertEquals("edited", controller.content)
         assertEditStillNeedsCompile()
     }
 
