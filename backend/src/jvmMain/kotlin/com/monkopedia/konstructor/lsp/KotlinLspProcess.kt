@@ -125,36 +125,50 @@ class KotlinLspProcess internal constructor(
      * forwarder so server→client pushes (diagnostics) for THIS session land on the right
      * editor. For Phase 2 we scope to the active konstruction, so a single warm process
      * suffices.
+     *
+     * With [queue] false, a connect already in flight (for any editor) makes this return `null`
+     * at once instead of waiting for it. That wait can be a whole spawn plus handshake deadline
+     * against a hung engine (#175), which is too long to hold up a request that only wanted to
+     * know whether the engine is back.
      */
-    suspend fun connect(forwarder: KsrpcLanguageClient, params: InitializeParams): EngineSession? {
+    suspend fun connect(
+        forwarder: KsrpcLanguageClient,
+        params: InitializeParams,
+        queue: Boolean = true
+    ): EngineSession? {
         if (!config.isKotlinLspAvailable) return null
-        return lock.withLock {
-            val conn = ensureConnection() ?: return@withLock null
-            try {
-                val server = conn.connectAsLspClient(forwarder)
-                val result = withTimeout(config.kotlinLspCallTimeout) { server.initialize(params) }
-                // An answered handshake is the only thing that clears the respawn budget.
-                consecutiveFailures = 0
-                EngineSession(server, result)
-            } catch (t: TimeoutCancellationException) {
-                hauler.error(
-                    "kotlin-lsp did not answer `initialize` within " +
-                        "${config.kotlinLspCallTimeout} — treating the engine as unavailable; " +
-                        "LSP stays off. An expired build that hangs instead of exiting looks " +
-                        "exactly like this."
-                )
-                // Discard the corpse rather than caching it: the next connect then respawns
-                // (bounded by [admitSpawn]) instead of queueing behind an engine that has
-                // already proved it will not answer.
-                shutdownLocked()
-                recordFailure()
-                null
-            } catch (t: Throwable) {
-                // Our own cancellation must propagate; anything else degrades LSP to off.
-                coroutineContext.ensureActive()
-                hauler.error("Failed to connect to kotlin-lsp subprocess", t)
-                null
-            }
+        if (queue) {
+            lock.lock()
+        } else if (!lock.tryLock()) {
+            return null
+        }
+        return try {
+            val conn = ensureConnection() ?: return null
+            val server = conn.connectAsLspClient(forwarder)
+            val result = withTimeout(config.kotlinLspCallTimeout) { server.initialize(params) }
+            // An answered handshake is the only thing that clears the respawn budget.
+            consecutiveFailures = 0
+            EngineSession(server, result)
+        } catch (t: TimeoutCancellationException) {
+            hauler.error(
+                "kotlin-lsp did not answer `initialize` within " +
+                    "${config.kotlinLspCallTimeout} — treating the engine as unavailable; " +
+                    "LSP stays off. An expired build that hangs instead of exiting looks " +
+                    "exactly like this."
+            )
+            // Discard the corpse rather than caching it: the next connect then respawns
+            // (bounded by [admitSpawn]) instead of queueing behind an engine that has
+            // already proved it will not answer.
+            shutdownLocked()
+            recordFailure()
+            null
+        } catch (t: Throwable) {
+            // Our own cancellation must propagate; anything else degrades LSP to off.
+            coroutineContext.ensureActive()
+            hauler.error("Failed to connect to kotlin-lsp subprocess", t)
+            null
+        } finally {
+            lock.unlock()
         }
     }
 
