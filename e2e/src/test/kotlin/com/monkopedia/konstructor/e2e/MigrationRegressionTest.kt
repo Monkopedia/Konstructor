@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 package com.monkopedia.konstructor.e2e
+import com.microsoft.playwright.Page
+import com.microsoft.playwright.options.FilePayload
 import com.monkopedia.konstructor.common.Konstruction
+import com.monkopedia.konstructor.common.KonstructionType
 import com.monkopedia.konstructor.common.Konstructor
 import com.monkopedia.konstructor.common.Space
 import com.monkopedia.konstructor.common.TaskStatus
@@ -38,14 +41,15 @@ import org.junit.Test
  *
  * Tests split into two groups:
  *  - **Locked-in fixes** (passing): selection persistence (#0596479), render
- *    cache-busting (#7adf24c), and the localStorage `konstructor.` prefix
- *    contract. These fail if the fix regresses.
- *  - **Open regressions** (`@Ignore`): "show code on left" no-op, STL-upload
- *    dialog, and sync-conflict detection. Bodies encode the *expected*
- *    pre-migration behavior; `@Ignore` reasons link the issue so CI stays green.
+ *    cache-busting (#7adf24c), the localStorage `konstructor.` prefix
+ *    contract, "show code on left" pane swap, and STL upload. These fail if
+ *    the fix regresses.
+ *  - **Open regressions** (`@Ignore`): sync-conflict detection. The body
+ *    encodes the *expected* pre-migration behavior; the `@Ignore` reason links
+ *    the issue so CI stays green.
  *
  * Headless note: assertions here go through the TestBridge state, the ksrpc API,
- * and HTTP — none require reading the WebGL canvas, which cannot be verified
+ * HTTP, and DOM layout — none require reading the WebGL canvas, which cannot be verified
  * headlessly. Canvas-visual regressions live in [MigrationVisualRegressionTest].
  */
 class MigrationRegressionTest : BaseE2eTest() {
@@ -202,57 +206,96 @@ class MigrationRegressionTest : BaseE2eTest() {
         return code to body
     }
 
-    // --- Open regressions (documented, @Ignore so CI stays green) -----------
-
     /**
-     * Finding #1: the "Show code on left" setting is collected in MainScreen.kt
-     * but never read — panes are hard-positioned by index.html, so toggling it
-     * does nothing. There is also no bridge action to toggle it yet.
-     *
-     * Expected pre-migration behavior: toggling swaps the code pane and GL pane
-     * left/right. When fixed, expose a `setShowCodeLeft` action + a layout-side
-     * field in the bridge snapshot, then assert the swap here and drop @Ignore.
+     * Finding #1 (fixed; locked in by issue #86): toggling "Show code on left"
+     * swaps the code and GL panes. GlRenderer applies the setting to the DOM via
+     * `setCodeOnLeft` (flex `order` on `#gl-pane` / `#compose-pane`). This reads
+     * the panes' real on-screen positions, so it fails if the setting stops
+     * reaching the layout.
      */
     @Test
-    @Ignore("Open regression #1 — showCodeLeft is a no-op; see $MIGRATION_ISSUE")
     @MigrationRegression(1, "Toggling showCodeLeft swaps the code/GL panes")
     fun showCodeLeftSwapsPanes() {
+        runBlocking { connectService().create(Space(id = "", name = "PaneWs")) }
         loadApp()
         waitForBridge()
-        // No bridge surface exists for this yet. Once a `setShowCodeLeft` action
-        // and a layout indicator (e.g. state.codePaneSide) are added:
-        //   bridgeAction("setShowCodeLeft", "true")
-        //   assertEquals("LEFT", bridgeStateString("codePaneSide"))
-        //   bridgeAction("setShowCodeLeft", "false")
-        //   assertEquals("RIGHT", bridgeStateString("codePaneSide"))
-        error(
-            "showCodeLeft has no observable effect (MainScreen.kt:36 collects but never reads it)"
+        waitForMainScreen()
+
+        assertCodePaneSide("RIGHT")
+        bridgeAction("setShowCodeLeft", "true")
+        assertCodePaneSide("LEFT")
+        bridgeAction("setShowCodeLeft", "false")
+        assertCodePaneSide("RIGHT")
+    }
+
+    private fun assertCodePaneSide(expected: String) {
+        // The layout change lands on a later frame than the bridge version bump.
+        runCatching {
+            page.waitForFunction(
+                "(side) => ($CODE_PANE_SIDE_JS) === side",
+                expected,
+                Page.WaitForFunctionOptions().setTimeout(5000.0)
+            )
+        }
+        assertEquals(
+            expected,
+            page.evaluate("() => $CODE_PANE_SIDE_JS"),
+            "#compose-pane (code) should be on the $expected of #gl-pane"
         )
     }
 
     /**
-     * Finding #2: STL upload is stubbed — NavigationPane.kt shows an alert
-     * ("STL upload is not yet available") instead of a file dialog. Backend
-     * support is intact (see [StlUploadTest.testCreateStlKonstruction]); only
-     * the UI dialog is missing. Being fixed separately.
-     *
-     * Expected behavior: choosing "upload STL" opens a dialog that accepts a
-     * file and creates an STL-type konstruction whose content round-trips.
+     * Finding #2 (fixed; locked in by issue #86): "Upload STL" opens a real
+     * file picker and uploads the chosen file as an STL konstruction. Drives
+     * `NavigationDialogViewModel.pickAndUploadStl` — the same call the
+     * navigation pane's upload row makes — answers the native file chooser,
+     * and checks the server received the file. Fails if the upload is stubbed
+     * out again (no chooser opens) or the bytes never reach the backend.
      */
     @Test
-    @Ignore(
-        "Open regression #2 — STL upload dialog stubbed; fixed separately; see $MIGRATION_ISSUE"
-    )
-    @MigrationRegression(2, "STL upload dialog opens and accepts a file")
-    fun stlUploadDialogOpensAndAcceptsFile() {
+    @MigrationRegression(2, "STL upload opens a file picker and uploads the chosen file")
+    fun stlUploadOpensPickerAndUploadsFile() {
+        val service = connectService()
+        val wsId = runBlocking { service.create(Space(id = "", name = "UploadWs")).id }
         loadApp()
         waitForBridge()
-        // No bridge action exists for the upload dialog (NavigationPane.kt:97
-        // currently just alerts). When the dialog lands, expose an
-        // `openStlUpload` / `uploadStl` action and assert a new STL konstruction
-        // appears in state.konstructionNames here.
-        error("STL upload is stubbed to an alert; no dialog to drive")
+        waitForMainScreen()
+
+        val chooser = page.waitForFileChooser(
+            Page.WaitForFileChooserOptions().setTimeout(10000.0)
+        ) {
+            bridgeActionNoWait("pickAndUploadStl", wsId)
+        }
+        chooser.setFiles(FilePayload("Wedge.stl", "model/stl", wedgeStl.toByteArray()))
+
+        // The konstruction is created before its bytes are written; wait for both.
+        val deadline = System.currentTimeMillis() + 10000
+        var uploaded: Konstruction? = null
+        var content: String? = null
+        while (content != wedgeStl && System.currentTimeMillis() < deadline) {
+            Thread.sleep(200)
+            uploaded = runBlocking { service.get(wsId).list() }.singleOrNull()
+            content = uploaded?.let { runBlocking { service.konstruction(it).fetch() } }
+        }
+        val kon = assertNotNull(uploaded, "picking a file should create a konstruction")
+        assertEquals("Wedge", kon.name, "name should be the file name minus .stl")
+        assertEquals(KonstructionType.STL, kon.type)
+        assertEquals(wedgeStl, content, "uploaded STL bytes should round-trip")
     }
+
+    private val wedgeStl = """
+        solid wedge
+        facet normal 0 0 1
+          outer loop
+            vertex 0 0 0
+            vertex 1 0 0
+            vertex 0 1 0
+          endloop
+        endfacet
+        endsolid wedge
+    """.trimIndent()
+
+    // --- Open regressions (documented, @Ignore so CI stays green) -----------
 
     /**
      * Finding #5c: SyncConflictDialog exists (ui/dialogs/SyncConflictDialog.kt)
@@ -278,3 +321,8 @@ class MigrationRegressionTest : BaseE2eTest() {
         error("SyncConflictDialog is wired into MainScreen but never triggered")
     }
 }
+
+/** "LEFT" when the code pane (#compose-pane) is laid out left of #gl-pane, else "RIGHT". */
+private const val CODE_PANE_SIDE_JS =
+    "document.getElementById('compose-pane').getBoundingClientRect().left < " +
+        "document.getElementById('gl-pane').getBoundingClientRect().left ? 'LEFT' : 'RIGHT'"
