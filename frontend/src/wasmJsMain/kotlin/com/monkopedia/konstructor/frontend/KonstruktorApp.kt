@@ -28,6 +28,7 @@ import com.monkopedia.konstructor.frontend.di.appModule
 import com.monkopedia.konstructor.frontend.ui.Initializer
 import com.monkopedia.konstructor.frontend.viewmodel.EditorThemeName
 import com.monkopedia.konstructor.frontend.viewmodel.KonstructionViewModel
+import com.monkopedia.konstructor.frontend.viewmodel.NavigationDialogViewModel
 import com.monkopedia.konstructor.frontend.viewmodel.ServiceHolder
 import com.monkopedia.konstructor.frontend.viewmodel.SettingsViewModel
 import com.monkopedia.konstructor.frontend.viewmodel.SpaceListViewModel
@@ -75,6 +76,7 @@ private fun InstallJsBridge() {
     val settingsVm = koinInject<SettingsViewModel>()
     val konstructionVm = koinInject<KonstructionViewModel>()
     val workspaceVm = koinInject<WorkspaceViewModel>()
+    val dialogVm = koinInject<NavigationDialogViewModel>()
 
     LaunchedEffect(Unit) {
         JsBridge.install(
@@ -84,7 +86,8 @@ private fun InstallJsBridge() {
             spaceListVm,
             settingsVm,
             konstructionVm,
-            workspaceVm
+            workspaceVm,
+            dialogVm
         )
     }
 }

@@ -19,6 +19,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.monkopedia.konstructor.common.Konstruction
 import com.monkopedia.konstructor.common.Space
+import com.monkopedia.konstructor.frontend.ui.dialogs.pickFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -122,8 +123,13 @@ class NavigationDialogViewModel(
             mutations.renameKonstruction(workspaceId, id, name)
         }
 
-    fun uploadStl(name: String, workspaceId: String, data: ByteArray) = mutate {
-        mutations.uploadStl(workspaceId, name, data)
+    /**
+     * Opens the `.stl` file picker and uploads the chosen file as a new STL konstruction in
+     * [workspaceId]. Shared by the navigation pane's upload row and the e2e bridge so the test
+     * drives the same path the UI does.
+     */
+    fun pickAndUploadStl(workspaceId: String) = pickFile(accept = ".stl") { fileName, bytes ->
+        mutate { mutations.uploadStl(workspaceId, fileName.removeSuffix(".stl"), bytes) }
     }
 
     /**

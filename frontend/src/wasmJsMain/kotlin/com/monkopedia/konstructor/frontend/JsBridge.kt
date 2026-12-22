@@ -20,6 +20,7 @@ import com.monkopedia.konstructor.frontend.viewmodel.CodePaneMode
 import com.monkopedia.konstructor.frontend.viewmodel.EditorThemeName
 import com.monkopedia.konstructor.frontend.viewmodel.KeymapName
 import com.monkopedia.konstructor.frontend.viewmodel.KonstructionViewModel
+import com.monkopedia.konstructor.frontend.viewmodel.NavigationDialogViewModel
 import com.monkopedia.konstructor.frontend.viewmodel.ServiceHolder
 import com.monkopedia.konstructor.frontend.viewmodel.SettingsViewModel
 import com.monkopedia.konstructor.frontend.viewmodel.SpaceListViewModel
@@ -63,7 +64,8 @@ object JsBridge {
         spaceListVm: SpaceListViewModel,
         settingsVm: SettingsViewModel,
         konstructionVm: KonstructionViewModel? = null,
-        workspaceVm: WorkspaceViewModel? = null
+        workspaceVm: WorkspaceViewModel? = null,
+        dialogVm: NavigationDialogViewModel? = null
     ) {
         initBridge()
 
@@ -99,6 +101,16 @@ object JsBridge {
         exposeAction("setLspEnabled") { enabled ->
             settingsVm.setLspEnabled(enabled.toBoolean())
             incrementVersion()
+        }
+        exposeAction("setShowCodeLeft") { enabled ->
+            settingsVm.setShowCodeLeft(enabled.toBoolean())
+            incrementVersion()
+        }
+        // Opens the real `<input type=file>` picker (issue #86); the e2e test answers it
+        // through Playwright's file-chooser hook. Must stay synchronous: the picker needs
+        // the user activation of the evaluate() call that invoked this action.
+        exposeAction("pickAndUploadStl") { workspaceId ->
+            dialogVm?.pickAndUploadStl(workspaceId)
         }
         exposeAction("setTargetEnabled") { argJson ->
             try {
