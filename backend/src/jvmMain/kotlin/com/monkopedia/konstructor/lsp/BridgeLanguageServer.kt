@@ -535,14 +535,20 @@ open class BridgeLanguageServer(
      * backoff/retry-limit machinery — recovery is paced by request traffic (a subsequent request
      * that still fails simply tries again).
      *
-     * ⚠️ The deadline below bounds each engine request, not the whole method, so a call that
-     * wedges, reconnects into an engine that also wedges, and retries costs up to
-     * 3 × [Config.kotlinLspCallTimeout]. That is deliberate: a single outer deadline would have to
+     * ⚠️ The deadline below bounds each engine request, not the whole method. Each step of the
+     * chain is bounded separately — the first call, a respawn's
+     * [KotlinLspProcess.READY_PROBE_MILLIS], the handshake, the guarded replay `didOpen` and the
+     * retry — so one call costs at most 4 × [Config.kotlinLspCallTimeout] plus the probe. On top of
+     * that, [reconnect] queues for [reconnectLock] and for [KotlinLspProcess.connect]'s
+     * process-wide lock behind any connect already in flight, which nothing here bounds. That is
+     * deliberate: a single outer deadline would have to
      * cancel a [reconnect] mid-flight, which either skips [KotlinLspProcess.connect]'s discard of
      * the unresponsive engine (re-creating exactly the bug this fixes) or lets a
      * CancellationException escape an LSP method — the cascade [guardEngine] exists to prevent.
-     * The worst case is self-limiting anyway: the wedged engine is discarded on the way through,
-     * and the spawn cap stops re-spawning it after [KotlinLspProcess.MAX_CONSECUTIVE_FAILURES].
+     * The worst case is self-limiting anyway: an engine that does not answer the handshake is
+     * discarded on the way through, and [KotlinLspProcess]'s respawn bounds (consecutive failures,
+     * and spawns per window for an engine that answers and then dies) stop it being re-spawned
+     * indefinitely.
      *
      * Only ever called from an editor-facing method, i.e. NEVER from inside an
      * [EngineConnection.scope] — [reconnect] cancels that scope, and a caller running in it would
