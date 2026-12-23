@@ -33,6 +33,14 @@ val apacheHeader = """
     | */
 """.trimMargin()
 
+// The root project's own build scripts; each subproject covers its own below.
+spotless {
+    kotlinGradle {
+        target("*.gradle.kts")
+        ktlint(libs.versions.ktlint.get())
+    }
+}
+
 subprojects {
     plugins.apply("com.diffplug.spotless")
     spotless {
@@ -79,9 +87,13 @@ allprojects {
 val pinnedNodeVersion = "22.24.0"
 allprojects {
     plugins.withType<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsPlugin> {
-        the<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec>().version.set(pinnedNodeVersion)
+        the<org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec>().version.set(
+            pinnedNodeVersion
+        )
     }
     plugins.withType<org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsPlugin> {
-        the<org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec>().version.set(pinnedNodeVersion)
+        the<org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec>().version.set(
+            pinnedNodeVersion
+        )
     }
 }
