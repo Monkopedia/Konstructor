@@ -109,11 +109,11 @@ class ExecUtilPipeBufferTest {
 
         /**
          * Whether a child writing [bytes] into a stdout pipe that nobody reads can exit:
-         * the pipe capacity, measured with the same plumbing executeAndWait gets, rather
-         * than assumed.
+         * the pipe capacity, measured with the same command and plumbing executeAndWait
+         * gets, rather than assumed.
          */
         private fun fitsUndrainedPipe(bytes: Int): Boolean {
-            val proc = ProcessBuilder("head", "-c", "$bytes", "/dev/zero").start()
+            val proc = ProcessBuilder("bash", "-c", emit(bytes, toStdErr = false)).start()
             try {
                 return proc.waitFor(PIPE_PROBE_MS, MILLISECONDS)
             } finally {
@@ -121,9 +121,15 @@ class ExecUtilPipeBufferTest {
             }
         }
 
-        /** A command writing exactly [bytes] printable characters to one stream. */
+        /**
+         * A command writing exactly [bytes] printable characters to one stream, using only
+         * bash builtins. External tools may enlarge the pipe they write to: Ubuntu 26.04's
+         * uutils `head` raises it to the 1 MiB `pipe-max-size`, so `head -c 66000` into an
+         * undrained pipe exits and the "above" volume no longer overflows anything.
+         */
         private fun emit(bytes: Int, toStdErr: Boolean) =
-            "head -c $bytes /dev/zero | tr '\\0' 'x'" + if (toStdErr) " 1>&2" else ""
+            "printf -v s '%${bytes}s' ''; printf '%s' \"\${s// /x}\"" +
+                if (toStdErr) " 1>&2" else ""
 
         /**
          * Runs [command] on a throwaway thread so a deadlocked
