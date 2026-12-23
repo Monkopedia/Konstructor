@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -34,7 +34,7 @@ jobs:
             libmanette-0.2-0 \
             libenchant-2-2 \
             libhyphen0 \
-            libicu74 || true
+            libicu78
 
       - name: Spotless check
         run: ./gradlew spotlessCheck
