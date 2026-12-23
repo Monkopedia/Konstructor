@@ -23,7 +23,7 @@ repositories {
 
 dependencies {
     testImplementation(kotlin("test-junit"))
-    testImplementation("com.microsoft.playwright:playwright:1.58.0")
+    testImplementation("com.microsoft.playwright:playwright:1.66.1")
     testImplementation(project(":protocol"))
     testImplementation(libs.ksrpc.core)
     testImplementation(libs.ksrpc.ktor.client)
