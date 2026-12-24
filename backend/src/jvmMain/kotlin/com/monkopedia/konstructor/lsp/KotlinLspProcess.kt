@@ -28,6 +28,7 @@ import com.monkopedia.lsp.KsrpcLanguageClient
 import com.monkopedia.lsp.KsrpcLanguageServer
 import com.monkopedia.lsp.ksrpc.asLspConnection
 import com.monkopedia.lsp.ksrpc.connectAsLspClient
+import java.io.IOException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
@@ -341,8 +342,15 @@ class KotlinLspProcess internal constructor(
         process = null
         connection = null
         if (proc != null && proc.isAlive) {
-            runCatching { proc.outputStream.close() }
-            runCatching { proc.inputStream.close() }
+            // The process is being killed either way; a pipe that fails to close changes nothing.
+            try {
+                proc.outputStream.close()
+            } catch (_: IOException) {
+            }
+            try {
+                proc.inputStream.close()
+            } catch (_: IOException) {
+            }
             proc.destroy()
             if (!proc.waitFor(GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
                 proc.destroyForcibly()

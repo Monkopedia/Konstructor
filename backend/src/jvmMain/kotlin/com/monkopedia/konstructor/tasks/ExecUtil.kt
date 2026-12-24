@@ -85,6 +85,7 @@ object ExecUtil {
      */
     private fun Process.destroyTree() {
         runCatching { toHandle().descendants().forEach { it.destroyForcibly() } }
+            .onFailure { hauler.error("Failed to kill descendants of pid ${pid()}", it) }
         destroyForcibly()
     }
 

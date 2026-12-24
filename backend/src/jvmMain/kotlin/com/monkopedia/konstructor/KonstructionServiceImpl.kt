@@ -109,12 +109,14 @@ class KonstructionServiceImpl(
      */
     private fun launchRequest(name: String, block: suspend () -> Unit) {
         scope.launch {
-            runCatching {
+            try {
                 callContext("$name.launch", baseCallSign = konstructionController.callSign) {
                     withTimeout(callTimeout) {
                         block()
                     }
                 }
+            } catch (_: Throwable) {
+                // Already logged by callContext; nothing awaits this launch.
             }
         }
     }

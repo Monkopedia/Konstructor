@@ -265,8 +265,16 @@ private fun EditorContent(
         val serverForDispose = server
         awaitDispose {
             clientForDispose?.scope?.launch {
-                runCatching { clientForDispose.shutdown() }
-                runCatching { serverForDispose?.close() }
+                // Best effort: the socket may already be gone. Each step is guarded on its
+                // own so a failed shutdown still closes the server stub.
+                try {
+                    clientForDispose.shutdown()
+                } catch (_: Exception) {
+                }
+                try {
+                    serverForDispose?.close()
+                } catch (_: Exception) {
+                }
             }
         }
     }.value
