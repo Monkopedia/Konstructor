@@ -391,7 +391,10 @@ open class BridgeLanguageServer(
     override suspend fun initialized(params: InitializedParams) {
         // Remember the editor sent `initialized` so [reconnect] replays it to the fresh engine.
         initializedParams = params
-        connection?.let { runCatching { it.server.initialized(params) } }
+        connection?.let {
+            runCatching { it.server.initialized(params) }
+                .onFailure { hauler.error("kotlin-lsp 'initialized' failed", it) }
+        }
         // Now the editor has initialized; release the forwarder so it can push.
         lifecycle.advanceTo(LifecycleState.Phase.INITIALIZED)
     }
@@ -486,7 +489,7 @@ open class BridgeLanguageServer(
                     textDocument = TextDocumentIdentifier(uri = lspWorkspace.documentUri)
                 )
             )
-        }
+        }.onFailure { hauler.error("kotlin-lsp 'textDocumentDidClose' failed", it) }
     }
 
     /**
@@ -662,7 +665,10 @@ open class BridgeLanguageServer(
             connection = fresh
             hauler.info("kotlin-lsp reconnected; replaying handshake + didOpen")
             // If the editor had already initialized, replay its `initialized` too.
-            initializedParams?.let { runCatching { session.server.initialized(it) } }
+            initializedParams?.let { params ->
+                runCatching { session.server.initialized(params) }
+                    .onFailure { hauler.error("kotlin-lsp 'initialized' replay failed", it) }
+            }
             // Re-open the current document so the engine re-analyzes what the user has open.
             replayDidOpen(fresh)
             fresh
@@ -859,7 +865,7 @@ open class BridgeLanguageServer(
                             textDocument = TextDocumentIdentifier(uri = lspWorkspace.documentUri)
                         )
                     )
-                }
+                }.onFailure { t -> hauler.error("kotlin-lsp teardown didClose failed", t) }
             }
             current
         }

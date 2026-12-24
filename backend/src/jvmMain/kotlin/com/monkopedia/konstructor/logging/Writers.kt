@@ -43,10 +43,14 @@ suspend fun Shipper.writeText(
 ) {
     deliveries().streamDeliveriesPacked()
         .onEach { event ->
-            // Wrap in runCatching so an IOException (e.g. during test-env teardown when the
+            // Guarded so an IOException (e.g. during test-env teardown when the
             // log dir is deleted) does not propagate to the scope's uncaught-exception handler
             // and contaminate other tests via the global handler.
-            runCatching { appendText(file, event, maxSize, formatter) }
+            try {
+                appendText(file, event, maxSize, formatter)
+            } catch (_: Exception) {
+                // Deliberately dropped: see above. Logging it would feed back into this writer.
+            }
         }
         .launchIn(scope)
 }
@@ -89,9 +93,13 @@ suspend fun Shipper.writeBinary(
 ) {
     deliveries().streamDeliveriesPacked()
         .onEach { event ->
-            // Wrap in runCatching so an IOException (e.g. during test-env teardown when the
+            // Guarded so an IOException (e.g. during test-env teardown when the
             // log dir is deleted) does not propagate to the scope's uncaught-exception handler.
-            runCatching { appendBinary(file, event, maxCount, serializer) }
+            try {
+                appendBinary(file, event, maxCount, serializer)
+            } catch (_: Exception) {
+                // Deliberately dropped: see above. Logging it would feed back into this writer.
+            }
         }
         .launchIn(scope)
 }

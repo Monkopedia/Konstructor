@@ -97,6 +97,7 @@ class ExecuteTask(
                 )
             }
             runCatching { exportService.close() }
+                .onFailure { hauler.error("Failed closing export service for $export", it) }
             hauler.debug("Done with $export")
             if (!targetBuilt && subprocessExit?.isCompleted == true) {
                 // The subprocess is gone; remaining targets can't build. Stop here.
