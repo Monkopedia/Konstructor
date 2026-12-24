@@ -36,7 +36,7 @@ class KonstructionLifecycleTest {
     @BeforeTest
     fun setUp() {
         env = TestEnvironment()
-        konstructor = KonstructorImpl(env.config)
+        konstructor = KonstructorImpl(env.config, env.lifetime)
     }
 
     @AfterTest

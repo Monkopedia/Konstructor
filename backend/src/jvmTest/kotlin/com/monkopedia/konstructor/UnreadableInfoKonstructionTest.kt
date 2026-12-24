@@ -42,7 +42,7 @@ class UnreadableInfoKonstructionTest {
     fun setUp() = runBlocking {
         env = TestEnvironment()
         env.createWorkspaceDir("ws1", "Test Workspace")
-        konstructor = KonstructorImpl(env.config)
+        konstructor = KonstructorImpl(env.config, env.lifetime)
         konstruction = WorkspaceImpl(env.config, "ws1")
             .create(Konstruction(name = "cube", workspaceId = "ws1", id = ""))
         env.pathController["ws1", konstruction.id].contentFile.writeText(CONTENT)

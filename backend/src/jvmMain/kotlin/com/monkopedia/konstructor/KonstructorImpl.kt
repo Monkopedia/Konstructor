@@ -36,14 +36,23 @@ import java.io.File
 import java.io.InputStream
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.ExperimentalSerializationApi
 
-class KonstructorImpl(private val config: Config) :
-    Konstructor,
+class KonstructorImpl(
+    private val config: Config,
+    /**
+     * Bounds the log plumbing's lifetime; null (production) means the life of the process. Tests
+     * must pass one they cancel: the plumbing routes the process-wide `Garage` to stdout, so an
+     * instance left running echoes every later test's logging — once per leaked instance — into
+     * whichever test result happens to be open (konstructor#130).
+     */
+    logLifetime: Job? = null
+) : Konstructor,
     LoggingService {
     private val mutex = Mutex()
     private val konstructionLookup = mutableMapOf<Pair<String, String>, KonstructionService>()
@@ -52,14 +61,14 @@ class KonstructorImpl(private val config: Config) :
         get() = "Konstructor"
 
     /**
-     * The log plumbing runs here for as long as the process does, like the `GlobalScope` it
-     * replaces, but a failure in it is reported as a log-plumbing failure instead of reaching the
-     * JVM's default uncaught handler (konstructor#107), and one failed collector does not cancel
-     * its siblings. Printed, not logged, for the same reason as [WarehouseWrapper]'s delivery
+     * The log plumbing runs here until `logLifetime` ends (by default, for as long as the process
+     * does, like the `GlobalScope` it replaces), but a failure in it is reported as a
+     * log-plumbing failure instead of reaching the JVM's default uncaught handler
+     * (konstructor#107), and one failed collector does not cancel its siblings. Printed, not logged, for the same reason as [WarehouseWrapper]'s delivery
      * errors: what failed may be the logging itself.
      */
     private val scope = CoroutineScope(
-        SupervisorJob() + CoroutineExceptionHandler { _, thrown ->
+        SupervisorJob(logLifetime) + CoroutineExceptionHandler { _, thrown ->
             System.err.println("Log plumbing failed: $thrown")
             thrown.printStackTrace()
         }
