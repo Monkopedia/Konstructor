@@ -22,6 +22,7 @@ import com.monkopedia.konstructor.PathController
 import com.monkopedia.konstructor.common.Space
 import com.monkopedia.konstructor.tasks.LibsJar
 import java.io.File
+import kotlinx.coroutines.Job
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToStream
@@ -31,6 +32,9 @@ class TestEnvironment : AutoCloseable {
     val tempDir: File = kotlin.io.path.createTempDirectory("konstructor-test-").toFile()
     val config: Config = Config(tempDir)
     val pathController: PathController = PathController(config)
+
+    /** Cancelled by [close]; pass it to anything that would otherwise outlive the test. */
+    val lifetime: Job = Job()
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -46,6 +50,7 @@ class TestEnvironment : AutoCloseable {
     }
 
     override fun close() {
+        lifetime.cancel()
         tempDir.deleteRecursively()
         // LibsJar caches the extracted lib.jar path in a process-wide static.
         // This env extracted it into the temp dir we just deleted, so clear the

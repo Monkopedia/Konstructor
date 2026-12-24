@@ -34,7 +34,7 @@ class KonstructorImplTest {
     @BeforeTest
     fun setUp() {
         env = TestEnvironment()
-        service = KonstructorImpl(env.config)
+        service = KonstructorImpl(env.config, env.lifetime)
     }
 
     @AfterTest
