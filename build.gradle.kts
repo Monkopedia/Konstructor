@@ -1,7 +1,6 @@
 buildscript {
     repositories {
         mavenCentral()
-        mavenLocal()
         gradlePluginPortal()
     }
     dependencies {
@@ -68,7 +67,6 @@ subprojects {
 allprojects {
     repositories {
         mavenCentral()
-        mavenLocal()
     }
 }
 
@@ -96,4 +94,15 @@ allprojects {
             pinnedNodeVersion
         )
     }
+}
+
+// The app's wasm npm dependencies (three, plus transitive @js-joda/core, nanoid and
+// ws) are locked in the committed kotlin-js-store/wasm/yarn.lock; webpack, karma
+// and the rest of the build tooling come from KGP's own tooling lock instead. KGP
+// already fails on a lock mismatch by default but silently writes a lock when none
+// exists, so also fail on a missing lock. After an intentional dependency change,
+// refresh it with kotlinWasmUpgradeYarnLock.
+plugins.withType<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin> {
+    the<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension>()
+        .reportNewYarnLockProperty.set(true)
 }
