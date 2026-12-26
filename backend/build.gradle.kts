@@ -25,7 +25,6 @@ plugins {
 
 repositories {
     mavenCentral()
-    mavenLocal()
 }
 
 @OptIn(

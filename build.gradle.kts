@@ -1,7 +1,6 @@
 buildscript {
     repositories {
         mavenCentral()
-        mavenLocal()
         gradlePluginPortal()
     }
     dependencies {
@@ -68,7 +67,6 @@ subprojects {
 allprojects {
     repositories {
         mavenCentral()
-        mavenLocal()
     }
 }
 
@@ -95,5 +93,19 @@ allprojects {
         the<org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec>().version.set(
             pinnedNodeVersion
         )
+    }
+}
+
+// The wasm npm graph (three, webpack, karma, ...) is locked in the committed
+// kotlin-js-store/wasm/yarn.lock. Fail the build when that lock is missing or no
+// longer matches what yarn resolves, instead of silently writing a new one; after
+// an intentional dependency change, refresh it with kotlinWasmUpgradeYarnLock.
+plugins.withType<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin> {
+    the<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension>().apply {
+        yarnLockMismatchReportProperty.set(
+            org.jetbrains.kotlin.gradle.targets.js.yarn.YarnLockMismatchReport.FAIL
+        )
+        reportNewYarnLockProperty.set(true)
+        yarnLockAutoReplaceProperty.set(false)
     }
 }
