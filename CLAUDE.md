@@ -56,6 +56,28 @@ The backend's `shadowJar` task orchestrates the full build:
 3. Both are copied into backend's `build/importedResources/` as resources
 4. Backend compiles and packages everything into a single fat JAR
 
+### Dependency Verification
+
+`gradle/verification-metadata.xml` pins a sha256 for every artifact Gradle resolves (plugins,
+libraries, and the Node/Yarn/Binaryen downloads the Kotlin/Wasm plugin makes). Any build that
+resolves an artifact not listed there fails. After bumping a dependency or plugin, refresh it by
+re-running the CI task set with `--write-verification-metadata sha256`, from an empty Gradle home
+so artifacts the local cache already holds still get resolved and recorded:
+
+```bash
+export GRADLE_USER_HOME=$(mktemp -d)
+W="--write-verification-metadata sha256"
+./gradlew $W help spotlessCheck shadowJar
+./gradlew $W test :backend:jvmTest :protocol:jvmTest -Dintegration=true
+./gradlew $W :frontend:wasmJsBrowserTest
+./gradlew $W :e2e:test -Pe2e
+./gradlew $W -Prelease=true :backend:shadowJar
+```
+
+The writer merges into the existing file and never deletes entries, so delete the file before
+regenerating if you want to drop stale versions. Review the diff: every new or changed checksum
+should match a version you meant to change.
+
 ## Architecture Notes
 
 - **ksrpc** (com.monkopedia.ksrpc) is the author's own RPC framework. Service interfaces are defined in `protocol/` and generate client/server stubs. Communication happens over Ktor WebSockets.
