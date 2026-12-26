@@ -113,7 +113,7 @@ kotlin {
         implementation(libs.kotlinx.serialization.core)
         implementation(libs.kotlinx.serialization.json)
 
-        // Three.js 3D rendering. Exact pin; the full npm graph is locked in
+        // Three.js 3D rendering. Exact pin; the app npm graph is locked in
         // kotlin-js-store/wasm/yarn.lock.
         npm("three", "0.170.0")
 

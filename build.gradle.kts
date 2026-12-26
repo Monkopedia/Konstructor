@@ -96,16 +96,13 @@ allprojects {
     }
 }
 
-// The wasm npm graph (three, webpack, karma, ...) is locked in the committed
-// kotlin-js-store/wasm/yarn.lock. Fail the build when that lock is missing or no
-// longer matches what yarn resolves, instead of silently writing a new one; after
-// an intentional dependency change, refresh it with kotlinWasmUpgradeYarnLock.
+// The app's wasm npm dependencies (three, plus transitive @js-joda/core, nanoid and
+// ws) are locked in the committed kotlin-js-store/wasm/yarn.lock; webpack, karma
+// and the rest of the build tooling come from KGP's own tooling lock instead. KGP
+// already fails on a lock mismatch by default but silently writes a lock when none
+// exists, so also fail on a missing lock. After an intentional dependency change,
+// refresh it with kotlinWasmUpgradeYarnLock.
 plugins.withType<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin> {
-    the<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension>().apply {
-        yarnLockMismatchReportProperty.set(
-            org.jetbrains.kotlin.gradle.targets.js.yarn.YarnLockMismatchReport.FAIL
-        )
-        reportNewYarnLockProperty.set(true)
-        yarnLockAutoReplaceProperty.set(false)
-    }
+    the<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension>()
+        .reportNewYarnLockProperty.set(true)
 }
