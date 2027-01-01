@@ -43,22 +43,28 @@ import org.junit.Test
  * assertBaseline("01-empty-state", maxDiffFraction = 0.40)
  * ```
  *
- * HEADLESS LIMITATION (documented, not run): the rendered-model checks — Z-up
- * camera orientation (#3 fixed in ffd53fe), camera-widget arrows (#3 open), and
- * editor line decorations (#4) — all depend on WebGL/Skiko canvas pixels, which
- * do not read back reliably under headless Chromium. Those are kept here as
- * `@Ignore`-d scaffolds so the intent and baseline mapping are recorded; they
- * become runnable on a real (non-headless) display.
+ * The harness runs a headed browser (under Xvfb in CI), so screenshots include
+ * the WebGL/Skiko canvas and the rendered model is compared too. Camera-widget
+ * arrows (#3) and editor line decorations (#4) are still `@Ignore`-d scaffolds
+ * recording the intent and baseline mapping.
  */
 class MigrationVisualRegressionTest : BaseE2eTest() {
 
-    private val cubeScript = """
-        val simpleCube by primitive {
+    /**
+     * A box with three different side lengths, tallest in Z, standing off to one side
+     * of the origin. A 90 degree rotation about any axis, or a flip through the origin,
+     * changes how it looks. It is also turned about Z so its visible faces are lit
+     * differently. One box, not a union: unions can leave pixel-sized cracks.
+     */
+    private val tallBoxScript = """
+        val tallBox by csg {
             cube {
-                dimensions = xyz(10.0, 10.0, 10.0)
+                dimensions = xyz(8.0, 12.0, 24.0)
+            }.transform {
+                translate(-15.0, 10.0, 12.0).rot(0.0, 0.0, 30.0)
             }
         }
-        export("simpleCube")
+        export("tallBox")
     """.trimIndent()
 
     private fun connectService(): Konstructor = runBlocking {
@@ -66,6 +72,19 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
         val client = HttpClient { install(WebSockets) }
         val conn = client.asWebsocketConnection("${server.baseUrl}/konstructor", env)
         conn.defaultChannel().toStub<Konstructor, String>()
+    }
+
+    /** Capture the full page once two captures, ten frames apart, are identical. */
+    private fun settledScreenshot(): ByteArray {
+        val options = Page.ScreenshotOptions().setFullPage(true)
+        var previous = page.screenshot(options)
+        repeat(50) {
+            forceRenderAndWait(frameCount = 10, waitMs = 0)
+            val current = page.screenshot(options)
+            if (current.contentEquals(previous)) return current
+            previous = current
+        }
+        fail("Page never settled: no two consecutive screenshots were identical")
     }
 
     /**
@@ -77,9 +96,17 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
      * mode a missing baseline is written from the captured actual and the test
      * SKIPs (so the next ordinary run compares against it). A plain run with a
      * missing baseline FAILS.
+     *
+     * To RENEW a baseline after an intended change (or a browser/Mesa update that
+     * draws slightly differently):
+     *  1. Delete `e2e/baselines/<name>.png`; the flag never overwrites an existing one.
+     *  2. Run the test with `-Pe2e -PupdateBaselines`. It writes the PNG and SKIPs.
+     *  3. Have a person look at the new PNG before it is committed. The flag accepts
+     *     whatever was drawn, including a broken render.
+     *  4. Run again without the flag; it must pass.
      */
     private fun assertBaseline(name: String, maxDiffFraction: Double) {
-        val png = page.screenshot(Page.ScreenshotOptions().setFullPage(true))
+        val png = settledScreenshot()
         val result = BaselineComparison.compare(png, name)
         if (!result.baselineExists) {
             if (System.getProperty("updateBaselines") == "true") {
@@ -100,18 +127,19 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
         }
         assertTrue(
             result.sameSize,
-            "Screenshot '$name' size differs from baseline — layout regression?"
+            "Screenshot '$name' size differs from baseline — layout regression? " +
+                "(actual: ${result.diffImagePath}) $RENEW_HINT"
         )
         assertTrue(
             result.diffFraction <= maxDiffFraction,
             "Screenshot '$name' diff ${result.diffFraction} exceeds tolerance " +
-                "$maxDiffFraction (actual: ${result.diffImagePath})"
+                "$maxDiffFraction (actual: ${result.diffImagePath}) $RENEW_HINT"
         )
     }
 
     /**
      * DOM-level smoke baseline for the empty state. This is the one screen whose
-     * pixels do not depend on the WebGL canvas, so it can run headlessly with a
+     * pixels do not depend on the WebGL canvas, so it can run with a
      * generous tolerance (Compose/Skiko is not pixel-identical to pre-migration
      * React). Primarily guards against gross layout/size regressions.
      */
@@ -127,53 +155,56 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
     }
 
     /**
-     * Finding #3 / commit ffd53fe: kcsg geometry must render Z-up (CAD), not the
-     * three.js Y-up default that produced a 90° X-axis rotation. The fix is in
-     * place (camera.up = (0,0,1)), but verifying it requires reading the rendered
-     * model off the canvas, which headless Chromium cannot do. Baseline:
-     * `13-rendered-model-editor.png`.
+     * Finding #3 / commit ffd53fe: kcsg geometry must render Z-up (CAD), not
+     * rotated 90° about X. Baseline: `13-rendered-model-editor.png`.
+     *
+     * Checks the model's orientation and position and the initial camera view. It
+     * does NOT catch a change to `camera.up` alone: from the initial camera position
+     * Y-up and Z-up give the same picture, and differ only once the user orbits.
+     *
+     * No differing pixels are allowed, because the model is a small part of the page.
+     * If this fails after a browser or Mesa update, see [assertBaseline] on renewing.
      */
     @Test
-    @Ignore(
-        "Headless cannot read the WebGL canvas; Z-up fix verified manually. See $MIGRATION_ISSUE"
-    )
-    @MigrationRegression(3, "Rendered model uses Z-up orientation (not 90deg rotated)")
-    fun renderedModelIsZUp() {
+    @MigrationRegression(3, "Rendered model and initial camera view are Z-up (not 90deg rotated)")
+    fun renderedModelKeepsItsOrientation() {
         val service = connectService()
         runBlocking {
-            val ws = service.create(Space(id = "", name = "ZupWs"))
+            val ws = service.create(Space(id = "", name = "OrientationWs"))
             val workspace = service.get(ws.id)
-            val kon = workspace.create(Konstruction(name = "cube", workspaceId = ws.id, id = ""))
+            val kon = workspace.create(
+                Konstruction(name = "tall-box", workspaceId = ws.id, id = "")
+            )
             val ks = service.konstruction(kon)
-            ks.set(cubeScript)
+            ks.set(tallBoxScript)
             assert(ks.compile().status == TaskStatus.SUCCESS)
-            assert(ks.konstruct("simpleCube").status == TaskStatus.SUCCESS)
+            assert(ks.konstruct("tallBox").status == TaskStatus.SUCCESS)
         }
         loadApp()
         waitForBridge()
         bridgeAction("setCodePaneMode", "EDITOR")
-        forceRenderAndWait()
-        // On a real display: assertBaseline("13-rendered-model-editor", 0.20)
-        assertBaseline("13-rendered-model-editor", maxDiffFraction = 0.20)
+        waitForMainScreen()
+        // The editor reports its cursor line once the script is loaded into it.
+        waitForState("globalThis.__konstructor.state.cursorLine === 1")
+        waitForState("$THREE && $MESHES.length === 1", BUILD_TIMEOUT)
+        assertBaseline("13-rendered-model-editor", maxDiffFraction = 0.0)
     }
 
     /**
      * Finding #3 (open): the camera orientation widget (red/green/blue XYZ
      * arrows from arrow.stl, gated on showCameraWidget) was replaced by a plain
-     * three.js AxesHelper not wired to the setting. Baseline would be a new
-     * capture with the widget enabled. Canvas-dependent + setting not wired, so
-     * this stays @Ignore until both are addressed.
+     * three.js AxesHelper, which follows the setting but has no arrows. Stays
+     * @Ignore until the arrows are restored; the baseline would then be a new capture.
      */
     @Test
     @Ignore(
-        "Open regression #3 — camera widget not wired + canvas not headless-readable. See $MIGRATION_ISSUE"
+        "Open regression #3 — plain axes are drawn instead of the widget arrows. See $MIGRATION_ISSUE"
     )
     @MigrationRegression(3, "Camera-widget XYZ arrows show when showCameraWidget is on")
     fun cameraWidgetArrowsRenderWhenEnabled() {
         loadApp()
         waitForBridge()
-        // Needs a `setShowCameraWidget` bridge action and canvas readback.
-        error("showCameraWidget not wired to the renderer; canvas not headless-verifiable")
+        error("Camera-widget arrows are not implemented; there is nothing to compare yet")
     }
 
     /**
@@ -181,7 +212,7 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
      * red/yellow with hover messages. The new editor wires kodemirror's
      * linter+lintGutter via [com.monkopedia.konstructor.frontend.ui.editor]'s
      * toDiagnostics (EditorDiagnostics.kt) — so the feature is RESTORED — but the
-     * decorations paint on the Compose canvas and cannot be read headlessly. The
+     * decorations paint on the Compose canvas, and no screenshot check exists yet. The
      * data-contract half (compile errors carry line numbers that toDiagnostics
      * maps) is asserted in BuildAndDownloadStlTest.testCompilationErrorReportsMessages
      * and MigrationRegressionStateTest.compileErrorsCarryLineForDecorations.
@@ -189,10 +220,18 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
      */
     @Test
     @Ignore(
-        "Decorations restored (EditorDiagnostics.kt) but paint on canvas; not headless-readable. See $MIGRATION_ISSUE"
+        "Decorations restored (EditorDiagnostics.kt); screenshot check not written yet. See $MIGRATION_ISSUE"
     )
     @MigrationRegression(4, "Compile errors decorate the offending line (red), not just a count")
     fun compileErrorDecoratesLine() {
-        error("Editor decorations render on the Compose canvas; verify on a real display")
+        error("Screenshot check for editor decorations is not written yet")
+    }
+
+    companion object {
+        private const val RENEW_HINT =
+            "If the change is intended: delete the old PNG in e2e/baselines/, run with " +
+                "-PupdateBaselines, and have a person look at the new image before committing it."
+        private const val THREE = "globalThis.__konstructor_three"
+        private const val MESHES = "$THREE.scene.children.filter(c => c.isMesh)"
     }
 }
