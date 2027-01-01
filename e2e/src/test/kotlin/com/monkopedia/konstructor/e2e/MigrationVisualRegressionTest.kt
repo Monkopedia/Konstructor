@@ -43,12 +43,10 @@ import org.junit.Test
  * assertBaseline("01-empty-state", maxDiffFraction = 0.40)
  * ```
  *
- * HEADLESS LIMITATION (documented, not run): the rendered-model checks — Z-up
- * camera orientation (#3 fixed in ffd53fe), camera-widget arrows (#3 open), and
- * editor line decorations (#4) — all depend on WebGL/Skiko canvas pixels, which
- * do not read back reliably under headless Chromium. Those are kept here as
- * `@Ignore`-d scaffolds so the intent and baseline mapping are recorded; they
- * become runnable on a real (non-headless) display.
+ * The harness runs a headed browser (under Xvfb in CI), so screenshots include
+ * the WebGL/Skiko canvas and the rendered model is compared too. Camera-widget
+ * arrows (#3) and editor line decorations (#4) are still `@Ignore`-d scaffolds
+ * recording the intent and baseline mapping.
  */
 class MigrationVisualRegressionTest : BaseE2eTest() {
 
@@ -68,6 +66,19 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
         conn.defaultChannel().toStub<Konstructor, String>()
     }
 
+    /** Capture the full page once two captures, ten frames apart, are identical. */
+    private fun settledScreenshot(): ByteArray {
+        val options = Page.ScreenshotOptions().setFullPage(true)
+        var previous = page.screenshot(options)
+        repeat(50) {
+            forceRenderAndWait(frameCount = 10, waitMs = 0)
+            val current = page.screenshot(options)
+            if (current.contentEquals(previous)) return current
+            previous = current
+        }
+        fail("Page never settled: no two consecutive screenshots were identical")
+    }
+
     /**
      * Capture the current full page and diff it against a named baseline.
      *
@@ -79,7 +90,7 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
      * missing baseline FAILS.
      */
     private fun assertBaseline(name: String, maxDiffFraction: Double) {
-        val png = page.screenshot(Page.ScreenshotOptions().setFullPage(true))
+        val png = settledScreenshot()
         val result = BaselineComparison.compare(png, name)
         if (!result.baselineExists) {
             if (System.getProperty("updateBaselines") == "true") {
@@ -127,16 +138,15 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
     }
 
     /**
-     * Finding #3 / commit ffd53fe: kcsg geometry must render Z-up (CAD), not the
-     * three.js Y-up default that produced a 90° X-axis rotation. The fix is in
-     * place (camera.up = (0,0,1)), but verifying it requires reading the rendered
-     * model off the canvas, which headless Chromium cannot do. Baseline:
+     * Finding #3 / commit ffd53fe: kcsg geometry must render Z-up (CAD), not with
+     * the three.js default camera that showed it rotated 90° about X. Baseline:
      * `13-rendered-model-editor.png`.
+     *
+     * No differing pixels are allowed: the whole cube is under 1% of the page, and
+     * the pre-ffd53fe camera changes only 0.18% of it. This covers the initial view
+     * only; `camera.up` on its own does not affect it (it does affect orbiting).
      */
     @Test
-    @Ignore(
-        "Headless cannot read the WebGL canvas; Z-up fix verified manually. See $MIGRATION_ISSUE"
-    )
     @MigrationRegression(3, "Rendered model uses Z-up orientation (not 90deg rotated)")
     fun renderedModelIsZUp() {
         val service = connectService()
@@ -152,9 +162,11 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
         loadApp()
         waitForBridge()
         bridgeAction("setCodePaneMode", "EDITOR")
-        forceRenderAndWait()
-        // On a real display: assertBaseline("13-rendered-model-editor", 0.20)
-        assertBaseline("13-rendered-model-editor", maxDiffFraction = 0.20)
+        waitForMainScreen()
+        // The editor reports its cursor line once the script is loaded into it.
+        waitForState("globalThis.__konstructor.state.cursorLine === 1")
+        waitForState("$THREE && $MESHES.length === 1", BUILD_TIMEOUT)
+        assertBaseline("13-rendered-model-editor", maxDiffFraction = 0.0)
     }
 
     /**
@@ -194,5 +206,10 @@ class MigrationVisualRegressionTest : BaseE2eTest() {
     @MigrationRegression(4, "Compile errors decorate the offending line (red), not just a count")
     fun compileErrorDecoratesLine() {
         error("Editor decorations render on the Compose canvas; verify on a real display")
+    }
+
+    companion object {
+        private const val THREE = "globalThis.__konstructor_three"
+        private const val MESHES = "$THREE.scene.children.filter(c => c.isMesh)"
     }
 }

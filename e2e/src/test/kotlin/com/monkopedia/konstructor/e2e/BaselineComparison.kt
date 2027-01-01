@@ -20,8 +20,8 @@ import javax.imageio.ImageIO
 import kotlin.math.abs
 
 /**
- * Minimal pixel-difference visual-regression harness against the pre-migration
- * screenshots in `e2e/baselines/`.
+ * Minimal pixel-difference visual-regression harness against the screenshots in
+ * `e2e/baselines/`.
  *
  * Adding a new visual check is a one-line call (see
  * [MigrationVisualRegressionTest.assertBaseline] for the asserting wrapper):
@@ -38,10 +38,6 @@ import kotlin.math.abs
  * Compose/Skiko renderer is not pixel-identical. The harness is meant to catch
  * gross structural/orientation regressions (e.g. a 90° flipped model), not
  * sub-pixel antialiasing drift.
- *
- * HEADLESS LIMITATION: WebGL canvas content (the GL pane / rendered model) does
- * not read back reliably under headless Chromium even with Xvfb, so comparisons
- * that depend on canvas pixels are documented and `@Ignore`-d rather than run.
  */
 object BaselineComparison {
 
